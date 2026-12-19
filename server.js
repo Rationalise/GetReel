@@ -143,7 +143,7 @@ const server = http.createServer(async (req, res) => {
       // from yt-dlp to the browser and is never saved on this server.
       const titleFile = path.join(os.tmpdir(), `reelgrab-${crypto.randomUUID()}.txt`);
       const downloaderArgs = [
-        '--no-playlist', '--no-warnings', '--newline', '--no-colors', '--concurrent-fragments', '8', '--buffer-size', '16K',
+        '--no-playlist', '--no-warnings', '--newline', '--no-colors', '--js-runtimes', 'node', '--concurrent-fragments', '8', '--buffer-size', '16K',
         '--progress-template', 'download:REELGRAB_PROGRESS:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s',
         '--progress-delta', '0.5',
         '--print-to-file', 'before_dl:%(title)s.%(ext)s', titleFile,
@@ -204,6 +204,7 @@ const server = http.createServer(async (req, res) => {
       });
       downloader.on('close', (code) => {
         if (!started) {
+          logDownloaderFailure(videoUrl, code, errorText);
           failBeforeStream(code === 0 ? 'The platform did not return a video for that link.' : describeDownloadError(errorText));
         } else if (started && code !== 0 && !res.writableEnded) {
           reportProgress(jobId, { state: 'error', message: 'The download stopped before it finished.' });
@@ -709,6 +710,17 @@ function describeDownloadError(stderr) {
     return 'The downloader needs an update. Please contact the site owner.';
   }
   return 'We couldn’t get a video from that link. Check that the post is public, then try again.';
+}
+
+function logDownloaderFailure(videoUrl, exitCode, stderr) {
+  let host = 'unknown platform';
+  try { host = new URL(videoUrl).hostname; } catch { /* URL validation already handles this. */ }
+  const summary = stderr.split(/\r?\n/)
+    .filter((line) => /\b(?:ERROR|WARNING):/i.test(line))
+    .join(' ')
+    .replace(/https?:\/\/\S+/gi, '[URL]')
+    .slice(-1000);
+  console.warn(`[yt-dlp] ${host} exited with code ${exitCode}${summary ? `: ${summary}` : ''}`);
 }
 
 server.listen(PORT, HOST, () => console.log(`Reelgrab is running at http://${HOST}:${PORT}`));

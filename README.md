@@ -4,13 +4,13 @@ A responsive starter website for saving public videos from Instagram, Facebook, 
 
 ## Run locally
 
-Requirements: Node.js 18+. `npm install` downloads the matching official [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) executable and verifies it against the project's published SHA-256 checksums. The binary is stored in `bin/` and is ignored by Git. If the download is unavailable for your platform, install yt-dlp separately and make it available on your PATH.
+Requirements: Node.js 22+. `npm install` downloads the matching official [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) executable and verifies it against the project's published SHA-256 checksums. The binary is stored in `bin/` and is ignored by Git. If the download is unavailable for your platform, install yt-dlp separately and make it available on your PATH.
 
 ```sh
 npm start
 ```
 
-Open http://127.0.0.1:3000. To listen on a different interface or port, set `HOST` and `PORT`. To use a custom yt-dlp location, set `YTDLP_PATH`. On Render, use a Node Web Service with build command `npm install` and start command `npm start`; the install step fetches the Linux binary automatically.
+Open http://127.0.0.1:3000. To listen on a different interface or port, set `HOST` and `PORT`. To use a custom yt-dlp location, set `YTDLP_PATH`. On Render, use a Node Web Service with build command `npm install` and start command `npm start`; the install step fetches the Linux binary automatically. YouTube extraction uses Node 22+ as yt-dlp's JavaScript runtime.
 
 On Windows, `.\start-windows.ps1` locates yt-dlp, makes WinGet-installed Deno and FFmpeg available to it, and creates a temporary CA bundle from Windows' trusted root certificates for SSL verification.
 

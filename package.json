@@ -7,5 +7,5 @@
     "postinstall": "node scripts/install-ytdlp.js",
     "start": "node server.js"
   },
-  "engines": { "node": ">=18" }
+  "engines": { "node": ">=22.0.0" }
 }
