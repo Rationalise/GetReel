@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#f7f6f2">
+  <meta name="description" content="Book a clearly labeled Reelgrab ad placement. Upload your creative, see the price, and check out securely." />
+  <title>Advertise with Reelgrab</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/advertise.css"><link rel="stylesheet" href="/booking.css">
+</head>
+<body>
+  <header class="topbar"><a class="brand" href="/" aria-label="Reelgrab home"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M8 5.5A2.5 2.5 0 0 0 5.5 8v16A2.5 2.5 0 0 0 8 26.5h16a2.5 2.5 0 0 0 2.5-2.5V8A2.5 2.5 0 0 0 24 5.5H8Z"/><path d="m13 11 8 5-8 5V11Z"/></svg></span><span>reelgrab<span class="brand-dot">.</span></span></a><a class="back-link" href="/">← Back to downloads</a></header>
+  <main class="advertise-main">
+    <section class="advertise-hero"><span class="eyebrow"><span></span> REELGRAB AD BOOKINGS</span><h1>Your brand,<br><em>in the right frame.</em></h1><p>Book the top ad placement. Upload your image, review the full price, and pay securely. Every ad is reviewed before it runs.</p></section>
+    <section class="booking-grid">
+      <div class="booking-info">
+        <span class="section-kicker">ONE RESPONSIVE PLACEMENT</span><h2>Clear terms.<br>Clear status.</h2>
+        <div class="mock-ad"><span>ADVERTISEMENT</span><b>Your brand could be here</b></div>
+        <p class="slot-description">A labeled image placement at the top of the downloader, shown on desktop and mobile. The slot rotates among active ads in 30-second intervals. Your 7- or 30-day term starts after approval; impressions are not guaranteed. Reported views are image loads, not unique people or verified viewability.</p>
+        <div class="booking-steps"><p><span>1</span>Choose a campaign length and upload a JPG, PNG, or WebP.</p><p><span>2</span>See the price and pay through Stripe Checkout.</p><p><span>3</span>We review the ad. Follow its payment and review status on your private status page.</p></div>
+        <p class="policy-note">No impression guarantee is offered yet. Ads must follow applicable law, platform rules, and our content policy. Ads will remain separate from download controls.</p>
+      </div>
+      <form class="inquiry-card booking-card" id="booking-form">
+        <span class="section-kicker">BOOK A PLACEMENT</span><h2>Campaign details</h2>
+        <label>Company<input name="company" required maxlength="120" autocomplete="organization" placeholder="Your company"></label>
+        <label>Contact name<input name="name" required maxlength="100" autocomplete="name" placeholder="Name"></label>
+        <label>Work email<input name="email" type="email" required maxlength="180" autocomplete="email" placeholder="you@company.com"></label>
+        <label>Advertised website<input name="website" type="url" required maxlength="500" placeholder="https://your-site.com"></label>
+        <fieldset class="campaign-options"><legend>Campaign length</legend>
+          <label class="campaign-option"><input type="radio" name="package" value="7day" required><span><b>7 days</b><small id="price-7day">Price shown at checkout</small></span></label>
+          <label class="campaign-option"><input type="radio" name="package" value="30day" required><span><b>30 days</b><small id="price-30day">Price shown at checkout</small></span></label>
+        </fieldset>
+        <label class="upload-label">Ad image <span>JPG, PNG, WebP · up to 8 MB</span><input name="creative" type="file" accept="image/jpeg,image/png,image/webp" required></label>
+        <div class="creative-preview" id="creative-preview" hidden><img id="creative-image" alt="Ad creative preview"><span id="creative-name"></span></div>
+        <label class="rights-check"><input name="rights" type="checkbox" required><span>I have the rights to use this ad creative and the advertised destination.</span></label>
+        <button class="inquiry-submit" id="checkout-button" type="submit" disabled>Loading booking options… <span aria-hidden="true">↗</span></button>
+        <p class="inquiry-status" id="booking-status" role="status" aria-live="polite">Prices and checkout are unavailable until booking is configured.</p>
+        <p class="secure-note">Payment details are entered on Stripe’s secure checkout page. Reelgrab does not receive or store card numbers.</p>
+      </form>
+    </section>
+  </main>
+  <footer><a href="/">Reelgrab</a><span>Ads are reviewed before publication.</span><span>© <span id="year"></span> Reelgrab</span></footer>
+  <script src="/advertise.js" defer></script>
+</body>
+</html>

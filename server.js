@@ -1,0 +1,712 @@
+const http = require('node:http');
+const { spawn } = require('node:child_process');
+const { URL } = require('node:url');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+loadLocalEnv();
+
+const PORT = Number(process.env.PORT || 3000);
+const HOST = process.env.HOST || (process.env.PORT ? '0.0.0.0' : '127.0.0.1');
+const MAX_BODY = 8 * 1024;
+const AD_UPLOAD_LIMIT = 8 * 1024 * 1024;
+const AD_ORDER_DIR = path.join(__dirname, 'data', 'ad-orders');
+const progressStreams = new Map();
+const validVideoUrl = (value) => {
+  try {
+    const url = new URL(value);
+    const instagramHost = ['instagram.com', 'www.instagram.com', 'm.instagram.com'].includes(url.hostname);
+    const facebookHost = ['facebook.com', 'www.facebook.com', 'm.facebook.com', 'web.facebook.com'].includes(url.hostname);
+    const youtubeHost = ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'].includes(url.hostname);
+    const tiktokHost = ['tiktok.com', 'www.tiktok.com', 'm.tiktok.com'].includes(url.hostname);
+    if (instagramHost) return /^\/(?:reel|reels|p|tv)\/[\w-]+(?:\/|$)/.test(url.pathname);
+    if (url.hostname === 'fb.watch') return /^\/[\w-]+\/?$/.test(url.pathname);
+    if (facebookHost) {
+      return /^\/(?:reel|reels|share\/r|videos)\/[\w.-]+\/?$/.test(url.pathname)
+        || (/^\/watch\/?$/.test(url.pathname) && Boolean(url.searchParams.get('v')));
+    }
+    if (url.hostname === 'youtu.be') return /^\/[\w-]+\/?$/.test(url.pathname);
+    if (youtubeHost) {
+      return (/^\/watch\/?$/.test(url.pathname) && Boolean(url.searchParams.get('v')))
+        || /^\/(?:shorts|live|embed)\/[\w-]+\/?$/.test(url.pathname);
+    }
+    if (url.hostname === 'vm.tiktok.com' || url.hostname === 'vt.tiktok.com') return /^\/[\w-]+\/?$/.test(url.pathname);
+    if (tiktokHost) {
+      return /^\/@[\w.-]+\/video\/\d+\/?$/.test(url.pathname)
+        || /^\/(?:t|video)\/[\w-]+\/?$/.test(url.pathname);
+    }
+    return false;
+  } catch { return false; }
+};
+
+const server = http.createServer(async (req, res) => {
+  const requestUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  const pathname = requestUrl.pathname;
+  const adAssetMatch = pathname.match(/^\/ads\/([a-f\d-]{36})\/creative$/i);
+  if (req.method === 'GET' && adAssetMatch) return serveApprovedCreative(res, adAssetMatch[1]);
+  const adMetricMatch = pathname.match(/^\/ads\/([a-f\d-]{36})\/(impression|click)$/i);
+  if (req.method === 'POST' && adMetricMatch) return handleAdMetric(res, adMetricMatch[1], adMetricMatch[2]);
+  if (req.method === 'POST' && pathname === '/api/ad-orders') {
+    return handleCreateAdOrder(req, res);
+  }
+  if (req.method === 'POST' && pathname === '/api/stripe/webhook') {
+    return handleStripeWebhook(req, res);
+  }
+  const publicOrderMatch = pathname.match(/^\/api\/ad-orders\/([A-Za-z\d_-]{43})$/);
+  if (req.method === 'GET' && publicOrderMatch) {
+    const order = readAdOrderByToken(publicOrderMatch[1]);
+    if (!order) return json(res, 404, { error: 'Booking not found.' });
+    return json(res, 200, publicOrderStatus(order));
+  }
+  if (req.method === 'GET' && pathname === '/advertise/success') {
+    const file = path.join(__dirname, 'public', 'advertise-success.html');
+    return sendFile(res, file, 'text/html; charset=utf-8');
+  }
+  if (req.method === 'GET' && pathname === '/advertise/status') {
+    return sendFile(res, path.join(__dirname, 'public', 'advertise-status.html'), 'text/html; charset=utf-8');
+  }
+  if (pathname.startsWith('/admin') || pathname.startsWith('/api/admin/')) {
+    if (!isAdminAuthorized(req)) return requireAdmin(res);
+    if (req.method === 'GET' && pathname === '/admin/ads') return sendFile(res, path.join(__dirname, 'public', 'admin-ads.html'), 'text/html; charset=utf-8');
+    if (req.method === 'GET' && pathname === '/api/admin/orders') {
+      return json(res, 200, listAdOrders().map(({ advertiserToken, stripeSessionId, paymentIntentId, ...order }) => ({
+        ...order,
+        ctrPercent: order.impressions ? Number((((order.clicks || 0) / order.impressions) * 100).toFixed(2)) : 0
+      })));
+    }
+    const creativeMatch = pathname.match(/^\/api\/admin\/orders\/([a-f\d-]{36})\/creative$/i);
+    if (req.method === 'GET' && creativeMatch) return sendAdCreative(res, creativeMatch[1]);
+    const actionMatch = pathname.match(/^\/api\/admin\/orders\/([a-f\d-]{36})\/(approve|reject)$/i);
+    if (req.method === 'POST' && actionMatch) return handleAdminDecision(req, res, actionMatch[1], actionMatch[2]);
+    return json(res, 404, { error: 'Not found.' });
+  }
+  if (req.method === 'GET' && pathname === '/api/config') {
+    const week = getPaymentConfig('7day');
+    const month = getPaymentConfig('30day');
+    return json(res, 200, {
+      checkoutEnabled: week.ready || month.ready,
+      currency: (process.env.ADS_CURRENCY || 'usd').toUpperCase(),
+      prices: { '7day': week.ready ? week.amountCents : null, '30day': month.ready ? month.amountCents : null }
+    });
+  }
+  if (req.method === 'GET' && pathname === '/api/ads/current') {
+    const active = listAdOrders().filter((order) => order.status === 'running' && new Date(order.campaignEndsAt) > new Date());
+    if (!active.length) return json(res, 200, { ad: null });
+    const order = active[Math.floor(Date.now() / 30000) % active.length];
+    return json(res, 200, { ad: { id: order.id, imageUrl: `/ads/${order.id}/creative`, clickUrl: `/ads/${order.id}/click` } });
+  }
+  if (req.method === 'GET' && pathname === '/api/progress') {
+    const jobId = requestUrl.searchParams.get('id') || '';
+    if (!/^[\da-f-]{36}$/i.test(jobId)) return json(res, 400, { error: 'Invalid progress id.' });
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no'
+    });
+    res.write('data: {"state":"connected"}\n\n');
+    if (!progressStreams.has(jobId)) progressStreams.set(jobId, new Set());
+    progressStreams.get(jobId).add(res);
+    const heartbeat = setInterval(() => res.write(': keep-alive\n\n'), 15000);
+    res.on('close', () => {
+      clearInterval(heartbeat);
+      const clients = progressStreams.get(jobId);
+      clients?.delete(res);
+      if (!clients?.size) progressStreams.delete(jobId);
+    });
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/download') {
+    let body = '';
+    req.on('data', (chunk) => {
+      body += chunk;
+      if (body.length > MAX_BODY) req.destroy();
+    });
+    req.on('end', () => {
+      const formPost = (req.headers['content-type'] || '').includes('application/x-www-form-urlencoded');
+      let videoUrl;
+      let jobId = null;
+      try {
+        const submitted = formPost ? Object.fromEntries(new URLSearchParams(body)) : JSON.parse(body);
+        videoUrl = submitted.url;
+        if (typeof submitted.jobId === 'string' && /^[\da-f-]{36}$/i.test(submitted.jobId)) jobId = submitted.jobId;
+      } catch { return respondError(req, res, 400, 'Please enter a valid video link.'); }
+      if (typeof videoUrl !== 'string' || !validVideoUrl(videoUrl)) {
+        reportProgress(jobId, { state: 'error', message: 'That link doesn’t look like a supported video URL.' });
+        return respondError(req, res, 400, 'That link doesn’t look like a supported video URL.');
+      }
+
+      // Keep only the title metadata temporarily. The video itself streams directly
+      // from yt-dlp to the browser and is never saved on this server.
+      const titleFile = path.join(os.tmpdir(), `reelgrab-${crypto.randomUUID()}.txt`);
+      const downloaderArgs = [
+        '--no-playlist', '--no-warnings', '--newline', '--no-colors', '--concurrent-fragments', '8', '--buffer-size', '16K',
+        '--progress-template', 'download:REELGRAB_PROGRESS:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s',
+        '--progress-delta', '0.5',
+        '--print-to-file', 'before_dl:%(title)s.%(ext)s', titleFile,
+        '--format', 'best[ext=mp4]/best',
+        '--output', '-', '--', videoUrl
+      ];
+      // When the operator supplies a CA bundle, prefer the OS/Python trust path over
+      // yt-dlp's bundled certifi roots. This is useful on Windows networks with managed CAs.
+      if (process.env.SSL_CERT_FILE || process.env.CURL_CA_BUNDLE) {
+        downloaderArgs.splice(3, 0, '--compat-options', 'no-certifi');
+      }
+      const downloader = spawn(process.env.YTDLP_PATH || 'yt-dlp', downloaderArgs, {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+        env: process.env
+      });
+      let started = false;
+      let errorText = '';
+      let progressBuffer = '';
+      reportProgress(jobId, { state: 'preparing', message: 'Getting the video ready…' });
+      const failBeforeStream = (message) => {
+        if (started || res.headersSent) return;
+        reportProgress(jobId, { state: 'error', message });
+        respondError(req, res, 422, message);
+      };
+      const cleanupTitleFile = () => fs.rm(titleFile, { force: true }, () => {});
+      downloader.stderr.on('data', (chunk) => {
+        const text = chunk.toString();
+        errorText += text;
+        progressBuffer += text;
+        const lines = progressBuffer.split(/\r?\n/);
+        progressBuffer = lines.pop() || '';
+        for (const line of lines) {
+          const progress = line.match(/REELGRAB_PROGRESS:\s*([\d.]+)%\|([^|]*)\|([^|]*)/);
+          if (progress) {
+            reportProgress(jobId, {
+              state: 'downloading',
+              percent: Math.max(0, Math.min(100, Number(progress[1]))),
+              speed: progress[2].trim(),
+              eta: progress[3].trim()
+            });
+          }
+        }
+      });
+      downloader.stdout.once('data', (chunk) => {
+        started = true;
+        const download = getDownloadName(titleFile);
+        res.writeHead(200, downloadHeaders(download));
+        res.write(chunk);
+        downloader.stdout.pipe(res);
+      });
+      downloader.on('error', (err) => {
+        cleanupTitleFile();
+        if (err.code === 'ENOENT') return failBeforeStream('The downloader isn’t installed yet. Install yt-dlp, then restart the server.');
+        failBeforeStream('We couldn’t start the download. Please try again.');
+      });
+      downloader.on('close', (code) => {
+        if (!started) {
+          failBeforeStream(code === 0 ? 'The platform did not return a video for that link.' : describeDownloadError(errorText));
+        } else if (started && code !== 0 && !res.writableEnded) {
+          reportProgress(jobId, { state: 'error', message: 'The download stopped before it finished.' });
+          res.destroy();
+        } else if (code === 0) {
+          reportProgress(jobId, { state: 'complete', percent: 100, message: 'Download sent to your browser.' });
+        }
+        cleanupTitleFile();
+      });
+      req.on('aborted', () => downloader.kill());
+      res.on('close', () => { if (!res.writableEnded) downloader.kill(); });
+    });
+    return;
+  }
+
+  if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed.' });
+  const file = pathname === '/' ? 'index.html' : pathname === '/advertise' ? 'advertise.html' : pathname.slice(1);
+  if (!['index.html', 'styles.css', 'interaction.css', 'app.js', 'ads.js', 'advertise.html', 'advertise.css', 'booking.css', 'advertise.js', 'advertise-status.js', 'advertise-success.html', 'advertise-status.html', 'admin-ads.html', 'admin-ads.js'].includes(file)) return json(res, 404, { error: 'Not found.' });
+  fs.readFile(path.join(__dirname, 'public', file), (err, data) => {
+    if (err) return json(res, 404, { error: 'Not found.' });
+    const type = file.endsWith('.css') ? 'text/css; charset=utf-8' : file.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/html; charset=utf-8';
+    res.writeHead(200, { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'strict-origin-when-cross-origin' });
+    res.end(data);
+  });
+});
+
+function json(res, status, data) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(data));
+}
+
+function loadLocalEnv() {
+  try {
+    const contents = fs.readFileSync(path.join(__dirname, '.env'), 'utf8');
+    for (const line of contents.split(/\r?\n/)) {
+      const match = line.match(/^\s*([A-Za-z_][A-Za-z\d_]*)\s*=\s*(.*?)\s*$/);
+      if (!match || match[1] in process.env) continue;
+      let value = match[2];
+      if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1);
+      process.env[match[1]] = value;
+    }
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+}
+
+async function handleCreateAdOrder(req, res) {
+  const contentType = req.headers['content-type'] || '';
+  const boundary = contentType.match(/multipart\/form-data;\s*boundary=(?:"([^"]+)"|([^;\s]+))/i);
+  if (!boundary) return json(res, 400, { error: 'Please submit the booking form with an ad image.' });
+  let raw;
+  try { raw = await readRequest(req, AD_UPLOAD_LIMIT + 64 * 1024); }
+  catch (error) { return json(res, error.status || 400, { error: error.message }); }
+
+  const parts = parseMultipart(raw, boundary[1] || boundary[2]);
+  const fields = Object.fromEntries(parts.filter((part) => !part.filename).map((part) => [part.name, part.data.toString('utf8').trim()]));
+  const creative = parts.find((part) => part.name === 'creative' && part.filename);
+  const email = fields.email || '';
+  if (!fields.company || fields.company.length > 120 || !fields.name || fields.name.length > 100
+      || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 180
+      || !['7day', '30day'].includes(fields.package) || fields.rights !== 'on') {
+    return json(res, 400, { error: 'Check the required fields, campaign length, and ad rights confirmation.' });
+  }
+  if (fields.website) {
+    try { if (new URL(fields.website).protocol !== 'https:') throw new Error(); }
+    catch { return json(res, 400, { error: 'The advertiser website must be a valid HTTPS link.' }); }
+  }
+  const creativeType = creative && detectImageType(creative.data);
+  if (!creative || creative.data.length > AD_UPLOAD_LIMIT || !creativeType) {
+    return json(res, 400, { error: 'Upload a JPG, PNG, or WebP ad image under 8 MB.' });
+  }
+  const paymentConfig = getPaymentConfig(fields.package);
+  if (!paymentConfig.ready) {
+    return json(res, 503, { error: 'Online booking is not open yet. Please contact us for current availability and pricing.' });
+  }
+
+  const id = crypto.randomUUID();
+  const advertiserToken = crypto.randomBytes(32).toString('base64url');
+  const orderFolder = path.join(AD_ORDER_DIR, id);
+  const creativeName = `creative.${creativeType.extension}`;
+  const order = {
+    id,
+    advertiserToken,
+    company: fields.company,
+    name: fields.name,
+    email,
+    website: fields.website || '',
+    package: fields.package,
+    amountCents: paymentConfig.amountCents,
+    currency: paymentConfig.currency,
+    creativeName,
+    creativeMimeType: creativeType.mimeType,
+    creativeBytes: creative.data.length,
+    status: 'checkout_pending',
+    paymentStatus: 'unpaid',
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString()
+  };
+  try {
+    await fs.promises.mkdir(orderFolder, { recursive: true });
+    await fs.promises.writeFile(path.join(orderFolder, creativeName), creative.data, { flag: 'wx' });
+    saveAdOrder(order);
+    const session = await createStripeCheckout(order);
+    order.stripeSessionId = session.id;
+    order.status = 'awaiting_payment';
+    order.updatedAt = new Date().toISOString();
+    saveAdOrder(order);
+    return json(res, 201, { checkoutUrl: session.url, statusUrl: `/advertise/status?token=${encodeURIComponent(advertiserToken)}` });
+  } catch (error) {
+    order.status = 'checkout_error';
+    order.error = String(error.message || 'Checkout setup failed').slice(0, 300);
+    order.updatedAt = new Date().toISOString();
+    saveAdOrder(order);
+    return json(res, 502, { error: error.publicMessage || 'We couldn’t start secure checkout. Your uploaded creative was saved with this booking request; please contact us for help.' });
+  }
+}
+
+async function handleStripeWebhook(req, res) {
+  const secret = process.env.STRIPE_WEBHOOK_SECRET || '';
+  if (!secret) return json(res, 503, { error: 'Stripe webhook is not configured.' });
+  let body;
+  try { body = await readRequest(req, 1024 * 1024); }
+  catch (error) { return json(res, error.status || 400, { error: error.message }); }
+  if (!verifyStripeSignature(body, req.headers['stripe-signature'], secret)) return json(res, 400, { error: 'Invalid webhook signature.' });
+  let event;
+  try { event = JSON.parse(body.toString('utf8')); }
+  catch { return json(res, 400, { error: 'Invalid event body.' }); }
+  if (event.type === 'refund.updated') {
+    const refund = event.data?.object;
+    const refundOrder = refund?.metadata?.ad_order_id ? readAdOrder(refund.metadata.ad_order_id) : null;
+    if (refundOrder && refundOrder.stripeRefundId === refund.id) {
+      refundOrder.paymentStatus = refund.status || refundOrder.paymentStatus;
+      if (refund.status === 'succeeded') refundOrder.status = 'rejected_refunded';
+      if (refund.status === 'failed' || refund.status === 'canceled') refundOrder.status = 'rejected_refund_failed';
+      refundOrder.updatedAt = new Date().toISOString();
+      saveAdOrder(refundOrder);
+    }
+    return json(res, 200, { received: true });
+  }
+  const session = event.data?.object;
+  const order = session?.metadata?.ad_order_id ? readAdOrder(session.metadata.ad_order_id) : null;
+  if (order && (!order.stripeSessionId || order.stripeSessionId === session.id)) {
+    if (event.type === 'checkout.session.completed' && session.payment_status === 'paid') {
+      order.status = 'paid_pending_review';
+      order.paymentStatus = 'paid';
+      order.paymentIntentId = typeof session.payment_intent === 'string' ? session.payment_intent : session.payment_intent?.id || '';
+    } else if (event.type === 'checkout.session.async_payment_succeeded') {
+      order.status = 'paid_pending_review';
+      order.paymentStatus = 'paid';
+      order.paymentIntentId = typeof session.payment_intent === 'string' ? session.payment_intent : session.payment_intent?.id || '';
+    } else if (event.type === 'checkout.session.async_payment_failed') {
+      order.status = 'payment_failed';
+      order.paymentStatus = 'failed';
+    } else if (event.type === 'checkout.session.expired' && order.paymentStatus !== 'paid') {
+      order.status = 'checkout_expired';
+      order.paymentStatus = 'unpaid';
+    }
+    order.updatedAt = new Date().toISOString();
+    saveAdOrder(order);
+  }
+  return json(res, 200, { received: true });
+}
+
+async function handleAdminDecision(req, res, id, decision) {
+  let raw;
+  try { raw = await readRequest(req, 4096); }
+  catch (error) { return json(res, error.status || 400, { error: error.message }); }
+  const order = readAdOrder(id);
+  if (!order) return json(res, 404, { error: 'Booking not found.' });
+  if (decision === 'approve') {
+    if (order.status !== 'paid_pending_review') return json(res, 409, { error: 'Only paid bookings awaiting review can be approved.' });
+    order.status = 'running';
+    order.reviewedAt = new Date().toISOString();
+    order.campaignStartsAt = order.reviewedAt;
+    const durationDays = order.package === '7day' ? 7 : 30;
+    order.campaignEndsAt = new Date(Date.now() + durationDays * 24 * 60 * 60 * 1000).toISOString();
+    order.impressions = 0;
+    order.clicks = 0;
+  } else {
+    if (order.status !== 'paid_pending_review' || !order.paymentIntentId) return json(res, 409, { error: 'Only paid bookings with a confirmed payment can be rejected and refunded.' });
+    try {
+      const refund = await stripeRequest('/v1/refunds', { payment_intent: order.paymentIntentId, reason: 'requested_by_customer', 'metadata[ad_order_id]': order.id });
+      order.stripeRefundId = refund.id;
+      order.status = 'rejected_refund_requested';
+      order.paymentStatus = refund.status || 'pending';
+      order.reviewedAt = new Date().toISOString();
+    } catch (error) {
+      return json(res, 502, { error: error.publicMessage || 'Stripe could not create the refund. No order status was changed.' });
+    }
+  }
+  order.updatedAt = new Date().toISOString();
+  saveAdOrder(order);
+  return json(res, 200, { status: order.status });
+}
+
+function getPaymentConfig(packageName) {
+  const amountCents = Number(packageName === '7day' ? process.env.ADS_PRICE_7DAY_CENTS : process.env.ADS_PRICE_30DAY_CENTS);
+  const currency = (process.env.ADS_CURRENCY || 'usd').toLowerCase();
+  const ready = Boolean(/^sk_(?:test|live)_[A-Za-z\d]+$/.test(process.env.STRIPE_SECRET_KEY || '')
+    && /^whsec_[A-Za-z\d]+$/.test(process.env.STRIPE_WEBHOOK_SECRET || '')
+    && process.env.PUBLIC_BASE_URL && /^https:\/\//i.test(process.env.PUBLIC_BASE_URL)
+    && !/\.example(?:\/|$)/i.test(process.env.PUBLIC_BASE_URL)
+    && (process.env.ADS_ADMIN_PASSWORD || '').length >= 16
+    && Number.isInteger(amountCents) && amountCents > 0
+    && /^[a-z]{3}$/.test(currency));
+  return { ready, amountCents, currency };
+}
+
+async function createStripeCheckout(order) {
+  const base = process.env.PUBLIC_BASE_URL.replace(/\/$/, '');
+  return stripeRequest('/v1/checkout/sessions', {
+    mode: 'payment',
+    'payment_method_types[0]': 'card',
+    'line_items[0][price_data][currency]': order.currency,
+    'line_items[0][price_data][unit_amount]': String(order.amountCents),
+    'line_items[0][price_data][product_data][name]': `Reelgrab top ad placement — ${order.package === '7day' ? '7 days' : '30 days'}`,
+    'line_items[0][quantity]': '1',
+    customer_email: order.email,
+    client_reference_id: order.id,
+    'metadata[ad_order_id]': order.id,
+    success_url: `${base}/advertise/success?token=${encodeURIComponent(order.advertiserToken)}`,
+    cancel_url: `${base}/advertise/status?token=${encodeURIComponent(order.advertiserToken)}&checkout=cancelled`
+  });
+}
+
+async function stripeRequest(endpoint, fields) {
+  const secret = process.env.STRIPE_SECRET_KEY;
+  if (!secret) throw Object.assign(new Error('Stripe is not configured.'), { publicMessage: 'Online checkout is not configured.' });
+  const response = await fetch(`https://api.stripe.com${endpoint}`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Basic ${Buffer.from(`${secret}:`).toString('base64')}`,
+      'Content-Type': 'application/x-www-form-urlencoded'
+    },
+    body: new URLSearchParams(fields)
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    const message = data.error?.message || 'Stripe request failed.';
+    throw Object.assign(new Error(message), { publicMessage: `Secure checkout could not be created: ${message}` });
+  }
+  return data;
+}
+
+function verifyStripeSignature(body, header, secret) {
+  if (typeof header !== 'string') return false;
+  const pieces = header.split(',').map((part) => part.split('='));
+  const timestamp = pieces.find(([key]) => key === 't')?.[1];
+  const signatures = pieces.filter(([key]) => key === 'v1').map(([, value]) => value);
+  if (!timestamp || Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) return false;
+  const expected = crypto.createHmac('sha256', secret).update(`${timestamp}.`).update(body).digest();
+  return signatures.some((signature) => {
+    if (!/^[a-f\d]{64}$/i.test(signature)) return false;
+    return crypto.timingSafeEqual(expected, Buffer.from(signature, 'hex'));
+  });
+}
+
+function readRequest(req, maxBytes) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let bytes = 0;
+    req.on('data', (chunk) => {
+      bytes += chunk.length;
+      if (bytes > maxBytes) {
+        reject(Object.assign(new Error('Upload is too large.'), { status: 413 }));
+        req.destroy();
+      } else chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+function parseMultipart(buffer, boundaryText) {
+  const boundary = Buffer.from(`--${boundaryText}`);
+  const result = [];
+  let cursor = buffer.indexOf(boundary);
+  while (cursor >= 0) {
+    cursor += boundary.length;
+    if (buffer.subarray(cursor, cursor + 2).toString() === '--') break;
+    if (buffer.subarray(cursor, cursor + 2).toString() === '\r\n') cursor += 2;
+    const headerEnd = buffer.indexOf(Buffer.from('\r\n\r\n'), cursor);
+    if (headerEnd < 0) break;
+    const headers = buffer.subarray(cursor, headerEnd).toString('latin1');
+    const disposition = headers.match(/content-disposition:\s*form-data;([^\r\n]+)/i)?.[1] || '';
+    const name = disposition.match(/(?:^|;)\s*name="([^"]+)"/i)?.[1];
+    const filename = disposition.match(/(?:^|;)\s*filename="([^"]*)"/i)?.[1];
+    const dataStart = headerEnd + 4;
+    const nextBoundary = buffer.indexOf(boundary, dataStart);
+    if (nextBoundary < 0) break;
+    let dataEnd = nextBoundary;
+    if (buffer.subarray(dataEnd - 2, dataEnd).toString() === '\r\n') dataEnd -= 2;
+    if (name) result.push({ name, filename, data: buffer.subarray(dataStart, dataEnd) });
+    cursor = nextBoundary;
+  }
+  return result;
+}
+
+function detectImageType(buffer) {
+  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return { extension: 'jpg', mimeType: 'image/jpeg' };
+  if (buffer.length >= 8 && buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return { extension: 'png', mimeType: 'image/png' };
+  if (buffer.length >= 12 && buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP') return { extension: 'webp', mimeType: 'image/webp' };
+  return null;
+}
+
+function saveAdOrder(order) {
+  fs.mkdirSync(AD_ORDER_DIR, { recursive: true });
+  const filename = path.join(AD_ORDER_DIR, `${order.id}.json`);
+  const temporary = `${filename}.${crypto.randomUUID()}.tmp`;
+  fs.writeFileSync(temporary, JSON.stringify(order, null, 2), { flag: 'wx' });
+  fs.renameSync(temporary, filename);
+}
+
+function readAdOrder(id) {
+  if (!/^[a-f\d-]{36}$/i.test(id)) return null;
+  try { return JSON.parse(fs.readFileSync(path.join(AD_ORDER_DIR, `${id}.json`), 'utf8')); }
+  catch { return null; }
+}
+
+function readAdOrderByToken(token) {
+  if (!/^[A-Za-z\d_-]{43}$/.test(token)) return null;
+  const tokenBuffer = Buffer.from(token);
+  for (const order of listAdOrders()) {
+    const candidate = Buffer.from(order.advertiserToken || '');
+    if (candidate.length === tokenBuffer.length && crypto.timingSafeEqual(candidate, tokenBuffer)) return order;
+  }
+  return null;
+}
+
+function listAdOrders() {
+  try {
+    return fs.readdirSync(AD_ORDER_DIR).filter((name) => /^[a-f\d-]{36}\.json$/i.test(name))
+      .map((name) => {
+        try {
+          const order = JSON.parse(fs.readFileSync(path.join(AD_ORDER_DIR, name), 'utf8'));
+          if (order.status === 'running' && order.campaignEndsAt && new Date(order.campaignEndsAt) <= new Date()) {
+            order.status = 'ended';
+            order.updatedAt = new Date().toISOString();
+            saveAdOrder(order);
+          }
+          return order;
+        } catch { return null; }
+      })
+      .filter(Boolean).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  } catch { return []; }
+}
+
+function publicOrderStatus(order) {
+  const impressions = order.impressions || 0;
+  const clicks = order.clicks || 0;
+  return {
+    id: order.id,
+    package: order.package,
+    amountCents: order.amountCents,
+    currency: order.currency,
+    status: order.status,
+    paymentStatus: order.paymentStatus,
+    createdAt: order.createdAt,
+    updatedAt: order.updatedAt,
+    campaignStartsAt: order.campaignStartsAt || null,
+    campaignEndsAt: order.campaignEndsAt || null,
+    impressions,
+    clicks,
+    ctrPercent: impressions ? Number(((clicks / impressions) * 100).toFixed(2)) : 0
+  };
+}
+
+function serveApprovedCreative(res, id) {
+  const order = readAdOrder(id);
+  if (!order || order.status !== 'running' || new Date(order.campaignEndsAt) <= new Date()) return json(res, 404, { error: 'Ad is not active.' });
+  const filename = path.join(AD_ORDER_DIR, id, order.creativeName);
+  fs.readFile(filename, (error, data) => {
+    if (error) return json(res, 404, { error: 'Ad creative not found.' });
+    res.writeHead(200, {
+      'Content-Type': order.creativeMimeType,
+      'Content-Length': data.length,
+      'Cache-Control': 'public, max-age=300',
+      'X-Content-Type-Options': 'nosniff'
+    });
+    res.end(data);
+  });
+}
+
+function handleAdMetric(res, id, kind) {
+  const order = readAdOrder(id);
+  if (!order || order.status !== 'running' || new Date(order.campaignEndsAt) <= new Date()) return json(res, 404, { error: 'Ad is not active.' });
+  if (kind === 'click') {
+    order.clicks = (order.clicks || 0) + 1;
+    order.updatedAt = new Date().toISOString();
+    saveAdOrder(order);
+    if (!order.website) return json(res, 404, { error: 'Ad destination is not set.' });
+    res.writeHead(302, { Location: order.website, 'Cache-Control': 'no-store' });
+    res.end();
+    return;
+  }
+  order.impressions = (order.impressions || 0) + 1;
+  order.updatedAt = new Date().toISOString();
+  saveAdOrder(order);
+  res.writeHead(204, { 'Cache-Control': 'no-store' });
+  res.end();
+}
+
+function isAdminAuthorized(req) {
+  const password = process.env.ADS_ADMIN_PASSWORD || '';
+  const header = req.headers.authorization || '';
+  if (!password || !header.startsWith('Basic ')) return false;
+  let decoded;
+  try { decoded = Buffer.from(header.slice(6), 'base64').toString('utf8'); } catch { return false; }
+  const supplied = Buffer.from(decoded.slice(decoded.indexOf(':') + 1));
+  const expected = Buffer.from(password);
+  return supplied.length === expected.length && crypto.timingSafeEqual(supplied, expected);
+}
+
+function requireAdmin(res) {
+  res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Reelgrab ad review"', 'Cache-Control': 'no-store' });
+  res.end('Admin access required.');
+}
+
+function sendAdCreative(res, id) {
+  const order = readAdOrder(id);
+  if (!order) return json(res, 404, { error: 'Creative not found.' });
+  const filename = path.join(AD_ORDER_DIR, id, order.creativeName);
+  fs.readFile(filename, (error, data) => {
+    if (error) return json(res, 404, { error: 'Creative not found.' });
+    res.writeHead(200, { 'Content-Type': order.creativeMimeType, 'Content-Length': data.length, 'Content-Disposition': 'inline', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store' });
+    res.end(data);
+  });
+}
+
+function sendFile(res, filename, type) {
+  fs.readFile(filename, (error, data) => {
+    if (error) return json(res, 404, { error: 'Not found.' });
+    res.writeHead(200, { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
+    res.end(data);
+  });
+}
+
+function reportProgress(jobId, payload) {
+  if (!jobId) return;
+  const message = `data: ${JSON.stringify(payload)}\n\n`;
+  for (const client of progressStreams.get(jobId) || []) client.write(message);
+}
+
+function respondError(req, res, status, message) {
+  if ((req.headers['content-type'] || '').includes('application/x-www-form-urlencoded')) {
+    const safeMessage = JSON.stringify(message).replace(/</g, '\\u003c');
+    const html = `<!doctype html><meta charset="utf-8"><script>parent.postMessage({type:"reelgrab-download-error",message:${safeMessage}},location.origin)</script>`;
+    res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    res.end(html);
+    return;
+  }
+  json(res, status, { error: message });
+}
+
+function getDownloadName(titleFile) {
+  let printedName = '';
+  try { printedName = fs.readFileSync(titleFile, 'utf8').split(/\r?\n/, 1)[0].trim(); } catch {}
+  const match = printedName.match(/\.([a-z\d]{1,8})$/i);
+  const extension = (match ? match[1] : 'mp4').toLowerCase();
+  let title = (match ? printedName.slice(0, -(match[1].length + 1)) : printedName)
+    .normalize('NFC')
+    .replace(/[<>:"/\\|?*\u0000-\u001f\u007f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/[. ]+$/g, '')
+    .trim();
+  title = Array.from(title || 'video').slice(0, 150).join('');
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(title)) title = `_${title}`;
+  const filename = `${title}.${extension}`;
+  const asciiName = filename.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
+  const mimeTypes = { mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', mkv: 'video/x-matroska' };
+  return { filename, asciiName, mimeType: mimeTypes[extension] || 'application/octet-stream' };
+}
+
+function downloadHeaders({ filename, asciiName, mimeType }) {
+  return {
+    'Content-Type': mimeType,
+    'Content-Disposition': `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff'
+  };
+}
+
+function describeDownloadError(stderr) {
+  if (/certificate verify failed|unable to get local issuer certificate|CERTIFICATE_VERIFY_FAILED/i.test(stderr)) {
+    return 'The secure connection to the video platform could not be verified. The site owner needs to configure a trusted certificate bundle.';
+  }
+  if (/private account|private post|not authorized to access|login required|sign in to access|authentication required/i.test(stderr)) {
+    return 'This post may require a login. Reelgrab supports public videos that are available without signing in.';
+  }
+  if (/rate.?limit|too many requests|HTTP Error 429/i.test(stderr)) {
+    return 'The platform is temporarily limiting requests. Please wait a little and try again.';
+  }
+  if (/empty media response|requested content is not available/i.test(stderr)) {
+    return 'The platform did not provide the video to the downloader. The post may require a login, or downloads may be temporarily blocked.';
+  }
+  if (/HTTP Error 403|Forbidden/i.test(stderr)) {
+    return 'The platform blocked this download request. Please try again later, or check that the post is publicly available.';
+  }
+  if (/Unsupported URL/i.test(stderr)) {
+    return 'That link format is not supported. Try copying the link directly from the post or reel.';
+  }
+  if (/yt-dlp.*out of date|update yt-dlp/i.test(stderr)) {
+    return 'The downloader needs an update. Please contact the site owner.';
+  }
+  return 'We couldn’t get a video from that link. Check that the post is public, then try again.';
+}
+
+server.listen(PORT, HOST, () => console.log(`Reelgrab is running at http://${HOST}:${PORT}`));
