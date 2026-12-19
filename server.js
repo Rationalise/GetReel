@@ -155,7 +155,9 @@ const server = http.createServer(async (req, res) => {
       if (process.env.SSL_CERT_FILE || process.env.CURL_CA_BUNDLE) {
         downloaderArgs.splice(3, 0, '--compat-options', 'no-certifi');
       }
-      const downloader = spawn(process.env.YTDLP_PATH || 'yt-dlp', downloaderArgs, {
+      const bundledYtdlp = path.join(__dirname, 'bin', process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp');
+      const downloaderPath = process.env.YTDLP_PATH || (fs.existsSync(bundledYtdlp) ? bundledYtdlp : 'yt-dlp');
+      const downloader = spawn(downloaderPath, downloaderArgs, {
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
         env: process.env

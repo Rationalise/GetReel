@@ -1,2 +1,4 @@
 .env
 /data/ad-orders/
+/bin/yt-dlp
+/bin/yt-dlp.exe
