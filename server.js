@@ -688,6 +688,9 @@ function downloadHeaders({ filename, asciiName, mimeType }) {
 }
 
 function describeDownloadError(stderr) {
+  if (/this content isn't available to everyone|can't be seen by certain audiences/i.test(stderr)) {
+    return 'Instagram restricts this video to certain audiences, so Reelgrab can’t access it. Try a public video available to everyone.';
+  }
   if (/certificate verify failed|unable to get local issuer certificate|CERTIFICATE_VERIFY_FAILED/i.test(stderr)) {
     return 'The secure connection to the video platform could not be verified. The site owner needs to configure a trusted certificate bundle.';
   }
