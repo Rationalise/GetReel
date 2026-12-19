@@ -1,4 +1,4 @@
-# Reelgrab
+# GetReel
 
 A responsive starter website for saving public videos from Instagram, Facebook, YouTube, and TikTok. It includes a one field paste flow, a simple download endpoint, and a reserved ad placement.
 
