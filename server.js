@@ -15,7 +15,14 @@ const MAX_BODY = 8 * 1024;
 const AD_UPLOAD_LIMIT = 8 * 1024 * 1024;
 const AD_ORDER_DIR = path.join(__dirname, 'data', 'ad-orders');
 const INSTAGRAM_BROWSER_PROFILE = path.join(__dirname, 'data', 'instagram-browser');
+const INSTAGRAM_COOKIES_FROM_BROWSER = process.env.INSTAGRAM_COOKIES_FROM_BROWSER || 'off';
+let instagramLoginContext = null;
 const progressStreams = new Map();
+const isLocalHost = () => ['127.0.0.1', 'localhost', '::1'].includes(HOST.replace(/^\[|\]$/g, '').toLowerCase());
+const isInstagramUrl = (value) => {
+  try { return ['instagram.com', 'www.instagram.com', 'm.instagram.com'].includes(new URL(value).hostname); }
+  catch { return false; }
+};
 const validVideoUrl = (value) => {
   try {
     const url = new URL(value);
@@ -94,10 +101,14 @@ const server = http.createServer(async (req, res) => {
     });
   }
   if (req.method === 'GET' && pathname === '/api/instagram/login') {
-    if (process.env.HOST && process.env.HOST !== '127.0.0.1') {
+    if (!isLocalHost()) {
       return json(res, 403, { error: 'Instagram browser login is only available on the local server.' });
     }
-    openInstagramLoginBrowser().catch((error) => console.error('Could not open Instagram login browser:', error));
+    try { await openInstagramLoginBrowser(); }
+    catch (error) {
+      console.error('Could not open Instagram login browser:', error);
+      return json(res, 503, { error: 'Could not open the Instagram sign-in window. Close any GetReel Instagram window and try again.' });
+    }
     return json(res, 202, { started: true, message: 'Log in in the Instagram window, then close it when finished.' });
   }
   if (req.method === 'GET' && pathname === '/api/ads/current') {
@@ -159,6 +170,9 @@ const server = http.createServer(async (req, res) => {
         '--format', 'best[ext=mp4]/best',
         '--output', '-', '--', videoUrl
       ];
+      if (isInstagramUrl(videoUrl) && isLocalHost() && INSTAGRAM_COOKIES_FROM_BROWSER.toLowerCase() !== 'off') {
+        downloaderArgs.splice(0, 0, '--cookies-from-browser', INSTAGRAM_COOKIES_FROM_BROWSER);
+      }
       // When the operator supplies a CA bundle, prefer the OS/Python trust path over
       // yt-dlp's bundled certifi roots. This is useful on Windows networks with managed CAs.
       if (process.env.SSL_CERT_FILE || process.env.CURL_CA_BUNDLE) {
@@ -214,24 +228,73 @@ const server = http.createServer(async (req, res) => {
       downloader.on('close', (code) => {
         if (!started) {
           logDownloaderFailure(videoUrl, code, errorText);
-          const instagramUrl = (() => {
-            try { return ['instagram.com', 'www.instagram.com', 'm.instagram.com'].includes(new URL(videoUrl).hostname); }
-            catch { return false; }
-          })();
+          const instagramUrl = isInstagramUrl(videoUrl);
           if (instagramUrl) {
             reportProgress(jobId, { state: 'preparing', message: 'Trying the logged-in Instagram browser…' });
-            downloadViaInstagramBrowser(videoUrl).then((download) => {
-              if (!download) {
-                return failBeforeStream('Instagram still blocked this reel. Open Instagram sign-in from GetReel and try again.');
+            downloadViaInstagramBrowser().then((cookies) => {
+              if (!cookies.some((cookie) => cookie.name === 'sessionid')) {
+                cleanupTitleFile();
+                return failBeforeStream('GetReel’s Instagram browser is not signed in. Sign in there, confirm your account can view this Reel, then retry.');
               }
-              started = true;
-              res.writeHead(200, downloadHeaders({ filename: download.filename, asciiName: download.filename, mimeType: 'video/mp4' }));
-              res.end(download.body);
-              reportProgress(jobId, { state: 'complete', percent: 100, message: 'Download sent to your browser.' });
+              const cookieFile = writeInstagramCookieFile(cookies);
+              const authenticatedArgs = ['--cookies', cookieFile, ...downloaderArgs];
+              const authenticatedDownloader = spawn(downloaderPath, authenticatedArgs, {
+                stdio: ['ignore', 'pipe', 'pipe'],
+                windowsHide: true,
+                env: process.env
+              });
+              let authenticatedError = '';
+              let authenticatedProgressBuffer = '';
+              authenticatedDownloader.stderr.on('data', (chunk) => {
+                const text = chunk.toString();
+                authenticatedError += text;
+                authenticatedProgressBuffer += text;
+                const lines = authenticatedProgressBuffer.split(/\r?\n/);
+                authenticatedProgressBuffer = lines.pop() || '';
+                for (const line of lines) {
+                  const progress = line.match(/REELGRAB_PROGRESS:\s*([\d.]+)%\|([^|]*)\|([^|]*)/);
+                  if (progress) {
+                    reportProgress(jobId, {
+                      state: 'downloading',
+                      percent: Math.max(0, Math.min(100, Number(progress[1]))),
+                      speed: progress[2].trim(),
+                      eta: progress[3].trim()
+                    });
+                  }
+                }
+              });
+              authenticatedDownloader.stdout.once('data', (chunk) => {
+                started = true;
+                res.writeHead(200, downloadHeaders(getDownloadName(titleFile)));
+                res.write(chunk);
+                authenticatedDownloader.stdout.pipe(res);
+              });
+              authenticatedDownloader.on('error', (error) => {
+                fs.rm(cookieFile, { force: true }, () => {});
+                cleanupTitleFile();
+                if (error.code === 'ENOENT') return failBeforeStream('The downloader isn’t installed yet. Install yt-dlp, then restart the server.');
+                failBeforeStream('We couldn’t start the authenticated Instagram download.');
+              });
+              authenticatedDownloader.on('close', (code) => {
+                fs.rm(cookieFile, { force: true }, () => {});
+                if (!started) {
+                  logDownloaderFailure(videoUrl, code, authenticatedError);
+                  failBeforeStream(describeDownloadError(authenticatedError));
+                } else if (code !== 0 && !res.writableEnded) {
+                  reportProgress(jobId, { state: 'error', message: 'The download stopped before it finished.' });
+                  res.destroy();
+                } else if (code === 0) {
+                  reportProgress(jobId, { state: 'complete', percent: 100, message: 'Download sent to your browser.' });
+                }
+                cleanupTitleFile();
+              });
+              req.on('aborted', () => authenticatedDownloader.kill());
+              res.on('close', () => { if (!res.writableEnded) authenticatedDownloader.kill(); });
             }).catch((error) => {
-              console.error('Instagram browser fallback failed:', error);
-              failBeforeStream('The logged-in Instagram browser could not download this reel.');
-            }).finally(cleanupTitleFile);
+              console.error('Could not read the Instagram browser session:', error);
+              cleanupTitleFile();
+              failBeforeStream('Could not read GetReel’s local Instagram session. Open the GetReel sign-in window and try again.');
+            });
             return;
           }
           failBeforeStream(code === 0 ? 'The platform did not return a video for that link.' : describeDownloadError(errorText));
@@ -718,13 +781,13 @@ function downloadHeaders({ filename, asciiName, mimeType }) {
 
 function describeDownloadError(stderr) {
   if (/this content isn't available to everyone|can't be seen by certain audiences/i.test(stderr)) {
-    return 'Instagram restricts this video to certain audiences, so Reelgrab can’t access it. Try a public video available to everyone.';
+    return 'Instagram still reports an audience restriction. Check that the account signed in through GetReel can view this Reel, then retry.';
   }
   if (/certificate verify failed|unable to get local issuer certificate|CERTIFICATE_VERIFY_FAILED/i.test(stderr)) {
     return 'The secure connection to the video platform could not be verified. The site owner needs to configure a trusted certificate bundle.';
   }
   if (/private account|private post|not authorized to access|login required|sign in to access|authentication required/i.test(stderr)) {
-    return 'This post may require a login. Reelgrab supports public videos that are available without signing in.';
+    return 'This post requires a signed-in account that can view it. For Instagram, sign in through GetReel and retry.';
   }
   if (/rate.?limit|too many requests|HTTP Error 429/i.test(stderr)) {
     return 'The platform is temporarily limiting requests. Please wait a little and try again.';
@@ -746,48 +809,49 @@ function describeDownloadError(stderr) {
 
 async function openInstagramLoginBrowser() {
   fs.mkdirSync(INSTAGRAM_BROWSER_PROFILE, { recursive: true });
-  const context = await chromium.launchPersistentContext(INSTAGRAM_BROWSER_PROFILE, {
-    headless: false,
-    viewport: { width: 1280, height: 820 }
-  });
+  let context = instagramLoginContext;
+  if (!context) {
+    context = await chromium.launchPersistentContext(INSTAGRAM_BROWSER_PROFILE, {
+      headless: false,
+      viewport: { width: 1280, height: 820 }
+    });
+    instagramLoginContext = context;
+    context.on('close', () => {
+      if (instagramLoginContext === context) instagramLoginContext = null;
+    });
+  }
   const page = context.pages()[0] || await context.newPage();
   await page.goto('https://www.instagram.com/accounts/login/', { waitUntil: 'domcontentloaded', timeout: 60000 });
-  page.on('close', () => context.close().catch(() => {}));
+  await page.bringToFront();
 }
 
-async function downloadViaInstagramBrowser(videoUrl) {
+async function downloadViaInstagramBrowser() {
   fs.mkdirSync(INSTAGRAM_BROWSER_PROFILE, { recursive: true });
-  const context = await chromium.launchPersistentContext(INSTAGRAM_BROWSER_PROFILE, {
-    headless: true,
-    viewport: { width: 1280, height: 820 }
-  });
-  try {
-    const page = context.pages()[0] || await context.newPage();
-    await page.goto(videoUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
-    const media = await page.waitForFunction(() => {
-      const candidates = [
-        ...[...document.querySelectorAll('video')].flatMap((video) => [
-          video.currentSrc,
-          video.src,
-          ...[...video.querySelectorAll('source')].map((source) => source.src)
-        ])
-      ];
-      return candidates.find((source) => /^https?:\/\//i.test(source || '')) || null;
-    }, null, { timeout: 30000 }).then((handle) => handle.jsonValue()).catch(() => null);
-    if (!media) return null;
-    const response = await context.request.get(media, {
-      headers: { Referer: 'https://www.instagram.com/' },
-      timeout: 120000,
-      maxRedirects: 5
+  let context = instagramLoginContext;
+  const ownsContext = !context;
+  if (!context) {
+    context = await chromium.launchPersistentContext(INSTAGRAM_BROWSER_PROFILE, {
+      headless: true,
+      viewport: { width: 1280, height: 820 }
     });
-    if (!response.ok()) return null;
-    const body = await response.body();
-    if (!body.length) return null;
-    const reelId = new URL(videoUrl).pathname.match(/\/(?:reel|reels|p)\/([\w-]+)/)?.[1] || 'instagram';
-    return { body, filename: `instagram-${reelId}.mp4` };
-  } finally {
-    await context.close();
   }
+  try {
+    return await context.cookies('https://www.instagram.com');
+  } finally {
+    if (ownsContext) await context.close();
+  }
+}
+
+function writeInstagramCookieFile(cookies) {
+  const cookieFile = path.join(os.tmpdir(), `reelgrab-instagram-${crypto.randomUUID()}.cookies`);
+  const lines = cookies.map((cookie) => {
+    const domain = cookie.httpOnly ? `#HttpOnly_${cookie.domain}` : cookie.domain;
+    const includeSubdomains = cookie.domain.startsWith('.') ? 'TRUE' : 'FALSE';
+    const expires = cookie.expires > 0 ? Math.floor(cookie.expires) : 0;
+    return [domain, includeSubdomains, cookie.path, cookie.secure ? 'TRUE' : 'FALSE', expires, cookie.name, cookie.value].join('\t');
+  });
+  fs.writeFileSync(cookieFile, `# Netscape HTTP Cookie File\n${lines.join('\n')}\n`, { mode: 0o600 });
+  return cookieFile;
 }
 
 function logDownloaderFailure(videoUrl, exitCode, stderr) {
