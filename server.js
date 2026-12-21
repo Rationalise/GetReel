@@ -5,6 +5,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { chromium } = require('playwright');
 
 loadLocalEnv();
 
@@ -13,6 +14,7 @@ const HOST = process.env.HOST || (process.env.PORT ? '0.0.0.0' : '127.0.0.1');
 const MAX_BODY = 8 * 1024;
 const AD_UPLOAD_LIMIT = 8 * 1024 * 1024;
 const AD_ORDER_DIR = path.join(__dirname, 'data', 'ad-orders');
+const INSTAGRAM_BROWSER_PROFILE = path.join(__dirname, 'data', 'instagram-browser');
 const progressStreams = new Map();
 const validVideoUrl = (value) => {
   try {
@@ -90,6 +92,13 @@ const server = http.createServer(async (req, res) => {
       currency: (process.env.ADS_CURRENCY || 'usd').toUpperCase(),
       prices: { '7day': week.ready ? week.amountCents : null, '30day': month.ready ? month.amountCents : null }
     });
+  }
+  if (req.method === 'GET' && pathname === '/api/instagram/login') {
+    if (process.env.HOST && process.env.HOST !== '127.0.0.1') {
+      return json(res, 403, { error: 'Instagram browser login is only available on the local server.' });
+    }
+    openInstagramLoginBrowser().catch((error) => console.error('Could not open Instagram login browser:', error));
+    return json(res, 202, { started: true, message: 'Log in in the Instagram window, then close it when finished.' });
   }
   if (req.method === 'GET' && pathname === '/api/ads/current') {
     const active = listAdOrders().filter((order) => order.status === 'running' && new Date(order.campaignEndsAt) > new Date());
@@ -205,6 +214,26 @@ const server = http.createServer(async (req, res) => {
       downloader.on('close', (code) => {
         if (!started) {
           logDownloaderFailure(videoUrl, code, errorText);
+          const instagramUrl = (() => {
+            try { return ['instagram.com', 'www.instagram.com', 'm.instagram.com'].includes(new URL(videoUrl).hostname); }
+            catch { return false; }
+          })();
+          if (instagramUrl) {
+            reportProgress(jobId, { state: 'preparing', message: 'Trying the logged-in Instagram browser…' });
+            downloadViaInstagramBrowser(videoUrl).then((download) => {
+              if (!download) {
+                return failBeforeStream('Instagram still blocked this reel. Open Instagram sign-in from GetReel and try again.');
+              }
+              started = true;
+              res.writeHead(200, downloadHeaders({ filename: download.filename, asciiName: download.filename, mimeType: 'video/mp4' }));
+              res.end(download.body);
+              reportProgress(jobId, { state: 'complete', percent: 100, message: 'Download sent to your browser.' });
+            }).catch((error) => {
+              console.error('Instagram browser fallback failed:', error);
+              failBeforeStream('The logged-in Instagram browser could not download this reel.');
+            }).finally(cleanupTitleFile);
+            return;
+          }
           failBeforeStream(code === 0 ? 'The platform did not return a video for that link.' : describeDownloadError(errorText));
         } else if (started && code !== 0 && !res.writableEnded) {
           reportProgress(jobId, { state: 'error', message: 'The download stopped before it finished.' });
@@ -713,6 +742,52 @@ function describeDownloadError(stderr) {
     return 'The downloader needs an update. Please contact the site owner.';
   }
   return 'We couldn’t get a video from that link. Check that the post is public, then try again.';
+}
+
+async function openInstagramLoginBrowser() {
+  fs.mkdirSync(INSTAGRAM_BROWSER_PROFILE, { recursive: true });
+  const context = await chromium.launchPersistentContext(INSTAGRAM_BROWSER_PROFILE, {
+    headless: false,
+    viewport: { width: 1280, height: 820 }
+  });
+  const page = context.pages()[0] || await context.newPage();
+  await page.goto('https://www.instagram.com/accounts/login/', { waitUntil: 'domcontentloaded', timeout: 60000 });
+  page.on('close', () => context.close().catch(() => {}));
+}
+
+async function downloadViaInstagramBrowser(videoUrl) {
+  fs.mkdirSync(INSTAGRAM_BROWSER_PROFILE, { recursive: true });
+  const context = await chromium.launchPersistentContext(INSTAGRAM_BROWSER_PROFILE, {
+    headless: true,
+    viewport: { width: 1280, height: 820 }
+  });
+  try {
+    const page = context.pages()[0] || await context.newPage();
+    await page.goto(videoUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    const media = await page.waitForFunction(() => {
+      const candidates = [
+        ...[...document.querySelectorAll('video')].flatMap((video) => [
+          video.currentSrc,
+          video.src,
+          ...[...video.querySelectorAll('source')].map((source) => source.src)
+        ])
+      ];
+      return candidates.find((source) => /^https?:\/\//i.test(source || '')) || null;
+    }, null, { timeout: 30000 }).then((handle) => handle.jsonValue()).catch(() => null);
+    if (!media) return null;
+    const response = await context.request.get(media, {
+      headers: { Referer: 'https://www.instagram.com/' },
+      timeout: 120000,
+      maxRedirects: 5
+    });
+    if (!response.ok()) return null;
+    const body = await response.body();
+    if (!body.length) return null;
+    const reelId = new URL(videoUrl).pathname.match(/\/(?:reel|reels|p)\/([\w-]+)/)?.[1] || 'instagram';
+    return { body, filename: `instagram-${reelId}.mp4` };
+  } finally {
+    await context.close();
+  }
 }
 
 function logDownloaderFailure(videoUrl, exitCode, stderr) {

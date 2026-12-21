@@ -27,6 +27,16 @@ document.querySelector('#paste-button').addEventListener('click', async () => {
   }
 });
 
+document.querySelector('#instagram-login').addEventListener('click', async () => {
+  try {
+    const response = await fetch('/api/instagram/login');
+    if (!response.ok) throw new Error();
+    setMessage('Instagram sign-in window opened. Complete login, then try the reel again.');
+  } catch {
+    setMessage('Instagram sign-in is only available when GetReel is running locally.');
+  }
+});
+
 form.addEventListener('submit', (event) => {
   event.preventDefault();
   if (!input.value.trim()) {

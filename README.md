@@ -14,6 +14,8 @@ Open http://127.0.0.1:3000. To listen on a different interface or port, set `HOS
 
 On Windows, `.\start-windows.ps1` locates yt-dlp, makes WinGet-installed Deno and FFmpeg available to it, and creates a temporary CA bundle from Windows' trusted root certificates for SSL verification.
 
+For Instagram reels that require a login, click **Sign in to Instagram for restricted reels** on the download page. A local browser window opens for authentication; complete login and close the window. GetReel stores the session only inside `data/instagram-browser/` and uses it as a fallback for Instagram downloads. The login browser is disabled when the server is listening on a non-loopback host.
+
 The server streams the video directly to the browser and does not retain it. The page shows yt-dlp's live download percentage, speed, and ETA. Downloads start in the browser's default download flow and use the video title as the filename. Fragmented video formats use up to eight concurrent fragment downloads. It accepts Instagram post/Reel URLs, Facebook Reel/video URLs (including `fb.watch` links), YouTube watch/Shorts/live/short URLs, and TikTok video/share URLs. Private posts and posts requiring authentication are not supported. These platforms may change access behavior, and the downloader may need updates as a result.
 
 ## Before launch
