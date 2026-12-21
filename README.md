@@ -14,7 +14,20 @@ Open http://127.0.0.1:3000. To listen on a different interface or port, set `HOS
 
 On Windows, `.\start-windows.ps1` locates yt-dlp, makes WinGet-installed Deno and FFmpeg available to it, and creates a temporary CA bundle from Windows' trusted root certificates for SSL verification.
 
-For Instagram downloads, GetReel uses its own persistent local browser profile, opened by clicking **Sign in to Instagram for restricted reels**. Sign in there, then the downloader reuses that session; the profile is stored in `data/instagram-browser/`. For yt-dlp to handle Instagram's segmented video streams, the session cookies are written to a temporary file and removed after the download. Optionally, set `INSTAGRAM_COOKIES_FROM_BROWSER` to a yt-dlp-supported browser/profile (for example `firefox` or `chrome:Profile 1`) to try that browser's cookies. This is off by default because Windows Chrome may prevent yt-dlp from decrypting its cookies. Browser-cookie access and the sign-in window are disabled when the server listens on a non-loopback host.
+For every Instagram download, GetReel uses the account signed in through its persistent local browser profile. Click **Sign in to Instagram for restricted reels** on the server machine and sign in there; the profile is stored in `data/instagram-browser/`. The session cookies are written to a temporary file for yt-dlp to handle Instagram's segmented video streams, then removed after the download. The sign-in window is disabled when the server listens on a non-loopback host, so authenticate the profile locally on the server before making it available to visitors. Restrict access and add rate limiting before exposing the service publicly, since all Instagram requests use this shared server account.
+
+### Use a signed-in Instagram account on Render
+
+Render cannot open the local sign-in browser. To use the local GetReel session on Render, stop the local server and export the profile to a file outside the repository:
+
+```powershell
+$cookiePath = Join-Path $env:USERPROFILE 'Downloads\instagram-cookies.txt'
+node .\scripts\export-instagram-cookies.js $cookiePath
+```
+
+In the Render Dashboard, open the service's **Environment** page and add a **Secret File** named `instagram-cookies.txt`. Paste the exported file contents there, then add the environment variable `INSTAGRAM_COOKIES_FILE` with value `/etc/secrets/instagram-cookies.txt`. Save and redeploy. The server reads this secret file for Instagram downloads; it does not need a browser GUI on Render.
+
+The exported file is an active login credential: never commit it, paste it into chat, or store it in the repository. Delete the local export after uploading it. Instagram may expire the session; export and upload a replacement if downloads stop authenticating. Requests to the public Render site will use this shared account, so add access controls and rate limits before enabling this for general visitors. See Render's [secret file documentation](https://render.com/docs/configure-environment-variables#secret-files).
 
 The server streams the video directly to the browser and does not retain it. The page shows yt-dlp's live download percentage, speed, and ETA. Downloads start in the browser's default download flow and use the video title as the filename. Fragmented video formats use up to eight concurrent fragment downloads. It accepts Instagram post/Reel URLs, Facebook Reel/video URLs (including `fb.watch` links), YouTube watch/Shorts/live/short URLs, and TikTok video/share URLs. Private Instagram posts are not supported; for public posts that require age verification, downloads work only when the signed-in account is allowed to view them. These platforms may change access behavior, and the downloader may need updates as a result.
 

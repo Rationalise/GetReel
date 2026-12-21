@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require('playwright');
+const { formatNetscapeCookies, hasInstagramSessionCookie } = require('./lib/instagram-cookies');
 
 loadLocalEnv();
 
@@ -15,8 +16,9 @@ const MAX_BODY = 8 * 1024;
 const AD_UPLOAD_LIMIT = 8 * 1024 * 1024;
 const AD_ORDER_DIR = path.join(__dirname, 'data', 'ad-orders');
 const INSTAGRAM_BROWSER_PROFILE = path.join(__dirname, 'data', 'instagram-browser');
-const INSTAGRAM_COOKIES_FROM_BROWSER = process.env.INSTAGRAM_COOKIES_FROM_BROWSER || 'off';
+const INSTAGRAM_COOKIES_FILE = process.env.INSTAGRAM_COOKIES_FILE || '';
 let instagramLoginContext = null;
+let instagramCookieQueue = Promise.resolve();
 const progressStreams = new Map();
 const isLocalHost = () => ['127.0.0.1', 'localhost', '::1'].includes(HOST.replace(/^\[|\]$/g, '').toLowerCase());
 const isInstagramUrl = (value) => {
@@ -145,7 +147,7 @@ const server = http.createServer(async (req, res) => {
       body += chunk;
       if (body.length > MAX_BODY) req.destroy();
     });
-    req.on('end', () => {
+    req.on('end', async () => {
       const formPost = (req.headers['content-type'] || '').includes('application/x-www-form-urlencoded');
       let videoUrl;
       let jobId = null;
@@ -162,6 +164,20 @@ const server = http.createServer(async (req, res) => {
       // Keep only the title metadata temporarily. The video itself streams directly
       // from yt-dlp to the browser and is never saved on this server.
       const titleFile = path.join(os.tmpdir(), `reelgrab-${crypto.randomUUID()}.txt`);
+      let sessionCookieFile = null;
+      let removeSessionCookieFile = false;
+      let started = false;
+      let errorText = '';
+      let progressBuffer = '';
+      const cleanupFiles = () => {
+        fs.rm(titleFile, { force: true }, () => {});
+        if (removeSessionCookieFile && sessionCookieFile) fs.rm(sessionCookieFile, { force: true }, () => {});
+      };
+      const failBeforeStream = (message) => {
+        if (started || res.headersSent) return;
+        reportProgress(jobId, { state: 'error', message });
+        respondError(req, res, 422, message);
+      };
       const downloaderArgs = [
         '--no-playlist', '--no-warnings', '--newline', '--no-colors', '--js-runtimes', 'node', '--concurrent-fragments', '8', '--buffer-size', '16K',
         '--progress-template', 'download:REELGRAB_PROGRESS:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s',
@@ -170,9 +186,34 @@ const server = http.createServer(async (req, res) => {
         '--format', 'best[ext=mp4]/best',
         '--output', '-', '--', videoUrl
       ];
-      if (isInstagramUrl(videoUrl) && isLocalHost() && INSTAGRAM_COOKIES_FROM_BROWSER.toLowerCase() !== 'off') {
-        downloaderArgs.splice(0, 0, '--cookies-from-browser', INSTAGRAM_COOKIES_FROM_BROWSER);
+      const instagramUrl = isInstagramUrl(videoUrl);
+      reportProgress(jobId, { state: 'preparing', message: instagramUrl ? 'Preparing the signed-in Instagram session…' : 'Getting the video ready…' });
+      if (instagramUrl) {
+        try {
+          if (INSTAGRAM_COOKIES_FILE) {
+            sessionCookieFile = path.resolve(INSTAGRAM_COOKIES_FILE);
+            if (!hasInstagramSessionCookie(fs.readFileSync(sessionCookieFile, 'utf8'))) {
+              throw new Error('Configured Instagram cookie file has no Instagram session cookie.');
+            }
+          } else {
+            const cookies = await downloadViaInstagramBrowser();
+            if (!cookies.some((cookie) => cookie.name === 'sessionid')) {
+              cleanupFiles();
+              return failBeforeStream('GetReel’s Instagram browser is not signed in. Sign in there, confirm your account can view this Reel, then retry.');
+            }
+            sessionCookieFile = writeInstagramCookieFile(cookies);
+            removeSessionCookieFile = true;
+          }
+          downloaderArgs.splice(0, 0, '--cookies', sessionCookieFile);
+        } catch (error) {
+          console.error('Could not load the Instagram session:', error.message);
+          cleanupFiles();
+          return failBeforeStream(INSTAGRAM_COOKIES_FILE
+            ? 'The configured Instagram session file is missing or invalid. Check the Render Secret File and redeploy.'
+            : 'Could not read GetReel’s local Instagram session. Open the GetReel sign-in window and try again.');
+        }
       }
+      if (res.destroyed) return cleanupFiles();
       // When the operator supplies a CA bundle, prefer the OS/Python trust path over
       // yt-dlp's bundled certifi roots. This is useful on Windows networks with managed CAs.
       if (process.env.SSL_CERT_FILE || process.env.CURL_CA_BUNDLE) {
@@ -185,16 +226,6 @@ const server = http.createServer(async (req, res) => {
         windowsHide: true,
         env: process.env
       });
-      let started = false;
-      let errorText = '';
-      let progressBuffer = '';
-      reportProgress(jobId, { state: 'preparing', message: 'Getting the video ready…' });
-      const failBeforeStream = (message) => {
-        if (started || res.headersSent) return;
-        reportProgress(jobId, { state: 'error', message });
-        respondError(req, res, 422, message);
-      };
-      const cleanupTitleFile = () => fs.rm(titleFile, { force: true }, () => {});
       downloader.stderr.on('data', (chunk) => {
         const text = chunk.toString();
         errorText += text;
@@ -221,82 +252,13 @@ const server = http.createServer(async (req, res) => {
         downloader.stdout.pipe(res);
       });
       downloader.on('error', (err) => {
-        cleanupTitleFile();
+        cleanupFiles();
         if (err.code === 'ENOENT') return failBeforeStream('The downloader isn’t installed yet. Install yt-dlp, then restart the server.');
         failBeforeStream('We couldn’t start the download. Please try again.');
       });
       downloader.on('close', (code) => {
         if (!started) {
           logDownloaderFailure(videoUrl, code, errorText);
-          const instagramUrl = isInstagramUrl(videoUrl);
-          if (instagramUrl) {
-            reportProgress(jobId, { state: 'preparing', message: 'Trying the logged-in Instagram browser…' });
-            downloadViaInstagramBrowser().then((cookies) => {
-              if (!cookies.some((cookie) => cookie.name === 'sessionid')) {
-                cleanupTitleFile();
-                return failBeforeStream('GetReel’s Instagram browser is not signed in. Sign in there, confirm your account can view this Reel, then retry.');
-              }
-              const cookieFile = writeInstagramCookieFile(cookies);
-              const authenticatedArgs = ['--cookies', cookieFile, ...downloaderArgs];
-              const authenticatedDownloader = spawn(downloaderPath, authenticatedArgs, {
-                stdio: ['ignore', 'pipe', 'pipe'],
-                windowsHide: true,
-                env: process.env
-              });
-              let authenticatedError = '';
-              let authenticatedProgressBuffer = '';
-              authenticatedDownloader.stderr.on('data', (chunk) => {
-                const text = chunk.toString();
-                authenticatedError += text;
-                authenticatedProgressBuffer += text;
-                const lines = authenticatedProgressBuffer.split(/\r?\n/);
-                authenticatedProgressBuffer = lines.pop() || '';
-                for (const line of lines) {
-                  const progress = line.match(/REELGRAB_PROGRESS:\s*([\d.]+)%\|([^|]*)\|([^|]*)/);
-                  if (progress) {
-                    reportProgress(jobId, {
-                      state: 'downloading',
-                      percent: Math.max(0, Math.min(100, Number(progress[1]))),
-                      speed: progress[2].trim(),
-                      eta: progress[3].trim()
-                    });
-                  }
-                }
-              });
-              authenticatedDownloader.stdout.once('data', (chunk) => {
-                started = true;
-                res.writeHead(200, downloadHeaders(getDownloadName(titleFile)));
-                res.write(chunk);
-                authenticatedDownloader.stdout.pipe(res);
-              });
-              authenticatedDownloader.on('error', (error) => {
-                fs.rm(cookieFile, { force: true }, () => {});
-                cleanupTitleFile();
-                if (error.code === 'ENOENT') return failBeforeStream('The downloader isn’t installed yet. Install yt-dlp, then restart the server.');
-                failBeforeStream('We couldn’t start the authenticated Instagram download.');
-              });
-              authenticatedDownloader.on('close', (code) => {
-                fs.rm(cookieFile, { force: true }, () => {});
-                if (!started) {
-                  logDownloaderFailure(videoUrl, code, authenticatedError);
-                  failBeforeStream(describeDownloadError(authenticatedError));
-                } else if (code !== 0 && !res.writableEnded) {
-                  reportProgress(jobId, { state: 'error', message: 'The download stopped before it finished.' });
-                  res.destroy();
-                } else if (code === 0) {
-                  reportProgress(jobId, { state: 'complete', percent: 100, message: 'Download sent to your browser.' });
-                }
-                cleanupTitleFile();
-              });
-              req.on('aborted', () => authenticatedDownloader.kill());
-              res.on('close', () => { if (!res.writableEnded) authenticatedDownloader.kill(); });
-            }).catch((error) => {
-              console.error('Could not read the Instagram browser session:', error);
-              cleanupTitleFile();
-              failBeforeStream('Could not read GetReel’s local Instagram session. Open the GetReel sign-in window and try again.');
-            });
-            return;
-          }
           failBeforeStream(code === 0 ? 'The platform did not return a video for that link.' : describeDownloadError(errorText));
         } else if (started && code !== 0 && !res.writableEnded) {
           reportProgress(jobId, { state: 'error', message: 'The download stopped before it finished.' });
@@ -304,7 +266,7 @@ const server = http.createServer(async (req, res) => {
         } else if (code === 0) {
           reportProgress(jobId, { state: 'complete', percent: 100, message: 'Download sent to your browser.' });
         }
-        cleanupTitleFile();
+        cleanupFiles();
       });
       req.on('aborted', () => downloader.kill());
       res.on('close', () => { if (!res.writableEnded) downloader.kill(); });
@@ -827,30 +789,27 @@ async function openInstagramLoginBrowser() {
 
 async function downloadViaInstagramBrowser() {
   fs.mkdirSync(INSTAGRAM_BROWSER_PROFILE, { recursive: true });
-  let context = instagramLoginContext;
-  const ownsContext = !context;
-  if (!context) {
-    context = await chromium.launchPersistentContext(INSTAGRAM_BROWSER_PROFILE, {
+  if (instagramLoginContext) return instagramLoginContext.cookies('https://www.instagram.com');
+  const pendingCookies = instagramCookieQueue.then(async () => {
+    if (instagramLoginContext) return instagramLoginContext.cookies('https://www.instagram.com');
+    const context = await chromium.launchPersistentContext(INSTAGRAM_BROWSER_PROFILE, {
       headless: true,
       viewport: { width: 1280, height: 820 }
     });
-  }
-  try {
-    return await context.cookies('https://www.instagram.com');
-  } finally {
-    if (ownsContext) await context.close();
-  }
+    try { return await context.cookies('https://www.instagram.com'); }
+    finally { await context.close(); }
+  });
+  instagramCookieQueue = pendingCookies.then(() => undefined, () => undefined);
+  return pendingCookies;
 }
 
 function writeInstagramCookieFile(cookies) {
   const cookieFile = path.join(os.tmpdir(), `reelgrab-instagram-${crypto.randomUUID()}.cookies`);
-  const lines = cookies.map((cookie) => {
-    const domain = cookie.httpOnly ? `#HttpOnly_${cookie.domain}` : cookie.domain;
-    const includeSubdomains = cookie.domain.startsWith('.') ? 'TRUE' : 'FALSE';
-    const expires = cookie.expires > 0 ? Math.floor(cookie.expires) : 0;
-    return [domain, includeSubdomains, cookie.path, cookie.secure ? 'TRUE' : 'FALSE', expires, cookie.name, cookie.value].join('\t');
-  });
-  fs.writeFileSync(cookieFile, `# Netscape HTTP Cookie File\n${lines.join('\n')}\n`, { mode: 0o600 });
+  try { fs.writeFileSync(cookieFile, formatNetscapeCookies(cookies), { mode: 0o600 }); }
+  catch (error) {
+    fs.rmSync(cookieFile, { force: true });
+    throw error;
+  }
   return cookieFile;
 }
 
