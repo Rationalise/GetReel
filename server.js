@@ -98,6 +98,7 @@ const server = http.createServer(async (req, res) => {
     const month = getPaymentConfig('30day');
     return json(res, 200, {
       checkoutEnabled: week.ready || month.ready,
+      instagramLoginAvailable: !INSTAGRAM_COOKIES_FILE && isLocalHost(),
       currency: (process.env.ADS_CURRENCY || 'usd').toUpperCase(),
       prices: { '7day': week.ready ? week.amountCents : null, '30day': month.ready ? month.amountCents : null }
     });

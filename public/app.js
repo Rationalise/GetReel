@@ -10,6 +10,7 @@ const progressTrack = document.querySelector('#progress-track');
 const progressFill = document.querySelector('#progress-fill');
 const progressDetail = document.querySelector('#progress-detail');
 const submitButton = form.querySelector('.submit-button');
+const instagramLoginButton = document.querySelector('#instagram-login');
 let progressEvents = null;
 
 document.querySelector('#year').textContent = new Date().getFullYear();
@@ -27,7 +28,20 @@ document.querySelector('#paste-button').addEventListener('click', async () => {
   }
 });
 
-document.querySelector('#instagram-login').addEventListener('click', async () => {
+fetch('/api/config')
+  .then((response) => {
+    if (!response.ok) throw new Error(`Instagram login availability returned HTTP ${response.status}`);
+    return response.json();
+  })
+  .then((config) => {
+    instagramLoginButton.hidden = config.instagramLoginAvailable !== true;
+  })
+  .catch((error) => {
+    console.error('Could not load Instagram login availability:', error);
+    instagramLoginButton.hidden = true;
+  });
+
+instagramLoginButton.addEventListener('click', async () => {
   try {
     const response = await fetch('/api/instagram/login');
     if (!response.ok) throw new Error();
