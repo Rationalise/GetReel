@@ -51,6 +51,7 @@ creativeInput.addEventListener('change', () => {
     homepagePreviewFrame.hidden = true;
     homepagePreviewError.hidden = false;
     homepagePreviewError.textContent = error.message || 'Could not generate the homepage preview.';
+    revealHomepagePreview();
   });
 });
 
@@ -175,6 +176,14 @@ async function renderHomepagePreview(imageUrl) {
   homepagePreviewFrame.style.removeProperty('height');
   homepagePreviewFrame.addEventListener('load', fitHomepagePreview, { once: true });
   homepagePreviewFrame.srcdoc = `<!doctype html>\n${homepage.documentElement.outerHTML}`;
+  revealHomepagePreview();
+}
+
+function revealHomepagePreview() {
+  homepagePreview.scrollIntoView({
+    behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+    block: 'start'
+  });
 }
 
 function fitHomepagePreview() {

@@ -1,4 +1,4 @@
-.homepage-preview{padding:42px 0 10px;border-top:1px solid #e7e5de}
+.homepage-preview{padding:42px 0 10px;border-top:1px solid #e7e5de;scroll-margin-top:20px}
 .homepage-preview-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;margin-bottom:16px}
 .homepage-preview-heading h2{margin:8px 0 5px;font:700 22px 'Manrope',sans-serif;letter-spacing:-.7px}
 .homepage-preview-heading p{margin:0;color:#858980;font-size:11px;line-height:1.6}
