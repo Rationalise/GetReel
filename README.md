@@ -31,14 +31,14 @@ The exported file is an active login credential: never commit it, paste it into 
 
 ### Use a signed-in YouTube account on Render
 
-YouTube may challenge downloads from Render's server IP with “Sign in to confirm you're not a bot.” If that happens, sign in to YouTube in Chrome on your Windows computer, close Chrome, then export its cookies to a file outside the repository:
+YouTube may challenge downloads from Render's server IP with “Sign in to confirm you're not a bot.” If that happens, install Firefox from Mozilla, sign in to YouTube there, close Firefox, then export its cookies to a file outside the repository. Firefox avoids Chrome's Windows DPAPI cookie-decryption issue:
 
 ```powershell
 $cookiePath = Join-Path $env:USERPROFILE 'Downloads\youtube-cookies.txt'
-.\bin\yt-dlp.exe --cookies-from-browser chrome --cookies $cookiePath --skip-download 'https://www.youtube.com/shorts/jyeHx8xhy2I'
+.\bin\yt-dlp.exe --cookies-from-browser firefox --cookies $cookiePath --skip-download 'https://www.youtube.com/shorts/jyeHx8xhy2I'
 ```
 
-In Render → **Environment**, add a separate Secret File named `youtube-cookies.txt` with the exported file contents. Add the environment variable `YOUTUBE_COOKIES_FILE` with value `/etc/secrets/youtube-cookies.txt`, save, and redeploy. Keep it separate from the Instagram Secret File. If yt-dlp cannot read Chrome's cookie database, use `edge` instead if that is where you signed in.
+In Render → **Environment**, add a separate Secret File named `youtube-cookies.txt` with the exported file contents. Add the environment variable `YOUTUBE_COOKIES_FILE` with value `/etc/secrets/youtube-cookies.txt`, save, and redeploy. Keep it separate from the Instagram Secret File.
 
 YouTube cookies are active account credentials. Never commit or share the file; delete your local export after uploading it. Cookies can expire and need to be replaced. All visitors' YouTube downloads will use this shared account, so restrict access and add rate limits before making the service public. See Render's [secret file documentation](https://render.com/docs/configure-environment-variables#secret-files).
 
