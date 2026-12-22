@@ -59,6 +59,7 @@ test('no-payment test bookings require admin auth and stay unpublished', async (
       RENDER: 'true',
       ADS_ADMIN_PASSWORD: ADMIN_PASSWORD,
       ADS_ENABLE_TEST_BOOKINGS: 'true',
+      ADS_MAINPAGE_ENABLED: 'false',
       SUPABASE_URL: `http://127.0.0.1:${storagePort}`,
       SUPABASE_SERVICE_ROLE_KEY: 'test-storage-key',
       SUPABASE_STORAGE_BUCKET: 'ad-creatives',
@@ -94,10 +95,13 @@ test('no-payment test bookings require admin auth and stay unpublished', async (
   const config = await configResponse.json();
   assert.equal(config.checkoutEnabled, true);
   assert.equal(config.testBookingsEnabled, true);
+  assert.equal(config.mainPageAdsEnabled, false);
 
   const authorization = `Basic ${Buffer.from(`admin:${ADMIN_PASSWORD}`).toString('base64')}`;
   const advertisePage = await fetch(`${baseUrl}/advertise`);
   assert.match(await advertisePage.text(), /favicon-ad\.svg/);
+  const homepage = await fetch(`${baseUrl}/`);
+  assert.match(await homepage.text(), /id="site-banner"[^>]*hidden/);
   const adminScript = await fetch(`${baseUrl}/admin-ads.js`);
   assert.equal(adminScript.status, 200);
   assert.match(await adminScript.text(), /admin\/api\/orders/);
@@ -175,6 +179,9 @@ test('no-payment test bookings require admin auth and stay unpublished', async (
   const storageFailure = await fetch(`${baseUrl}/admin/api/orders`, { headers: { Authorization: authorization } });
   assert.equal(storageFailure.status, 503);
   assert.match((await storageFailure.json()).error, /storage HTTP 403/);
+  const disabledAds = await fetch(`${baseUrl}/api/ads/current`);
+  assert.equal(disabledAds.status, 200);
+  assert.deepEqual((await disabledAds.json()).ad, null);
 });
 
 function readBody(req) {

@@ -8,7 +8,7 @@ if (slot) {
     ? `/api/ads/preview?id=${encodeURIComponent(previewId || '')}&token=${encodeURIComponent(previewToken || '')}`
     : '/api/ads/current';
 
-  fetch(endpoint)
+  const loadAd = () => fetch(endpoint)
     .then((response) => {
       if (!response.ok) throw new Error('Ad request failed.');
       return response.json();
@@ -38,10 +38,30 @@ if (slot) {
       slot.querySelector('.site-banner-placeholder, .ad-placeholder')?.remove();
       slot.append(link);
     })
-    .catch(() => {
-      if (!previewMode) return;
+    .catch((error) => {
+      if (!previewMode) {
+        console.error('Could not load current homepage ad:', error);
+        return;
+      }
       slot.classList.add('site-banner-preview-error');
       const placeholder = slot.querySelector('.site-banner-placeholder');
       if (placeholder) placeholder.textContent = 'Preview unavailable';
     });
+
+  if (previewMode) {
+    slot.hidden = false;
+    loadAd();
+  } else {
+    fetch('/api/config')
+      .then((response) => {
+        if (!response.ok) throw new Error('Ad configuration request failed.');
+        return response.json();
+      })
+      .then((config) => {
+        if (!config.mainPageAdsEnabled) return;
+        slot.hidden = false;
+        return loadAd();
+      })
+      .catch((error) => console.error('Could not load homepage ads:', error));
+  }
 }

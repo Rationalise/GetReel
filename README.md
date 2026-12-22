@@ -63,6 +63,8 @@ The `/advertise` page supports a 7-day or 30-day booking, an HTTPS destination U
 
 Stripe Checkout is a separate Stripe-hosted page, not part of the ad preview. Once payments are configured, complete the booking form and select **Continue to secure payment** to open Checkout in the same tab. If the button says checkout is unavailable, configure the required environment variables below and turn off temporary test-booking mode.
 
+Set `ADS_MAINPAGE_ENABLED=false` in the server environment to hide the ad slot and stop serving live ads on the main page. The default is enabled. Private tokenized upload previews remain available for testing.
+
 ### Supabase storage on Render
 
 The app stores booking records and creative files in the local filesystem by default (`data/ad-orders`). Render's filesystem is ephemeral, so configure Supabase Storage to retain both across deploys and restarts:

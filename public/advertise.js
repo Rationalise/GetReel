@@ -143,6 +143,7 @@ async function renderHomepagePreview(imageUrl = '', reveal = false) {
   homepage.querySelectorAll('script').forEach((script) => script.remove());
   const banner = homepage.querySelector('#site-banner');
   if (!banner) throw new Error('The homepage banner is unavailable for preview.');
+  banner.hidden = false;
 
   if (imageUrl) {
     banner.classList.add('site-banner-preview');

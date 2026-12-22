@@ -31,6 +31,7 @@ const progressStreams = new Map();
 const progressResults = new Map();
 const PROGRESS_RESULT_TTL_MS = 10 * 60 * 1000;
 const isLocalHost = () => ['127.0.0.1', 'localhost', '::1'].includes(HOST.replace(/^\[|\]$/g, '').toLowerCase());
+const isMainPageAdsEnabled = () => (process.env.ADS_MAINPAGE_ENABLED || 'true').trim().toLowerCase() !== 'false';
 const isInstagramUrl = (value) => {
   try { return ['instagram.com', 'www.instagram.com', 'm.instagram.com'].includes(new URL(value).hostname); }
   catch { return false; }
@@ -129,6 +130,7 @@ const server = http.createServer((req, res) => {
     return json(res, 200, {
       checkoutEnabled: week.ready || month.ready,
       testBookingsEnabled: isTestBookingModeAvailable(),
+      mainPageAdsEnabled: isMainPageAdsEnabled(),
       instagramLoginAvailable: !INSTAGRAM_COOKIES_FILE && isLocalHost(),
       currency: (process.env.ADS_CURRENCY || 'usd').toUpperCase(),
       prices: { '7day': week.ready ? week.amountCents : null, '30day': month.ready ? month.amountCents : null }
@@ -146,6 +148,7 @@ const server = http.createServer((req, res) => {
     return json(res, 202, { started: true, message: 'Log in in the Instagram window, then close it when finished.' });
   }
   if (req.method === 'GET' && pathname === '/api/ads/current') {
+    if (!isMainPageAdsEnabled()) return json(res, 200, { ad: null });
     const active = (await listAdOrders()).filter((order) => order.status === 'running' && new Date(order.campaignEndsAt) > new Date());
     if (!active.length) return json(res, 200, { ad: null });
     const order = active[Math.floor(Date.now() / 30000) % active.length];
