@@ -3,6 +3,7 @@ const input = document.querySelector('#video-url');
 const message = document.querySelector('#form-message');
 const frame = document.querySelector('#download-frame');
 const jobIdInput = document.querySelector('#job-id');
+const clearButton = document.querySelector('#clear-button');
 const progressPanel = document.querySelector('#progress-panel');
 const progressLabel = document.querySelector('#progress-label');
 const progressPercent = document.querySelector('#progress-percent');
@@ -15,11 +16,21 @@ let progressEvents = null;
 
 document.querySelector('#year').textContent = new Date().getFullYear();
 
+input.addEventListener('input', updateClearButton);
+clearButton.addEventListener('click', () => {
+  input.value = '';
+  updateClearButton();
+  setMessage('');
+  input.focus();
+});
+updateClearButton();
+
 document.querySelector('#paste-button').addEventListener('click', async () => {
   try {
     const clipboardText = await navigator.clipboard.readText();
     if (!clipboardText) throw new Error('empty');
     input.value = clipboardText.trim();
+    updateClearButton();
     input.focus();
     setMessage('Link pasted. Ready to download.', true);
   } catch {
@@ -127,6 +138,10 @@ window.addEventListener('message', (event) => {
 function setMessage(text, success = false) {
   message.textContent = text;
   message.classList.toggle('success', success);
+}
+
+function updateClearButton() {
+  clearButton.hidden = !input.value;
 }
 
 function showDownloadError(text) {
