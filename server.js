@@ -93,24 +93,24 @@ const server = http.createServer((req, res) => {
   if (req.method === 'GET' && pathname === '/advertise/status') {
     return sendFile(res, path.join(__dirname, 'public', 'advertise-status.html'), 'text/html; charset=utf-8');
   }
-  if (pathname.startsWith('/admin') || pathname.startsWith('/api/admin/')) {
+  if (pathname === '/admin' || pathname.startsWith('/admin/') || pathname.startsWith('/api/admin/')) {
     if (!isAdminAuthorized(req)) return requireAdmin(res);
     if (req.method === 'GET' && pathname === '/admin/ads') return sendFile(res, path.join(__dirname, 'public', 'admin-ads.html'), 'text/html; charset=utf-8');
-    if (req.method === 'GET' && pathname === '/admin/video-test') {
-      res.writeHead(302, { Location: '/admin/video-tests', 'Cache-Control': 'no-store' });
-      return res.end();
-    }
-    if (req.method === 'GET' && pathname === '/admin/video-tests') return sendFile(res, path.join(__dirname, 'public', 'video-tests.html'), 'text/html; charset=utf-8');
-    if (req.method === 'GET' && pathname === '/api/admin/orders') {
+    if (req.method === 'GET' && (pathname === '/api/admin/orders' || pathname === '/admin/api/orders')) {
       const orders = await listAdOrders();
       return json(res, 200, orders.map(({ advertiserToken, stripeSessionId, paymentIntentId, ...order }) => ({
         ...order,
         ctrPercent: order.impressions ? Number((((order.clicks || 0) / order.impressions) * 100).toFixed(2)) : 0
       })));
     }
-    const creativeMatch = pathname.match(/^\/api\/admin\/orders\/([a-f\d-]{36})\/creative$/i);
+    if (req.method === 'GET' && pathname === '/admin/video-test') {
+      res.writeHead(302, { Location: '/admin/video-tests', 'Cache-Control': 'no-store' });
+      return res.end();
+    }
+    if (req.method === 'GET' && pathname === '/admin/video-tests') return sendFile(res, path.join(__dirname, 'public', 'video-tests.html'), 'text/html; charset=utf-8');
+    const creativeMatch = pathname.match(/^\/(?:api\/admin|admin\/api)\/orders\/([a-f\d-]{36})\/creative$/i);
     if (req.method === 'GET' && creativeMatch) return sendAdCreative(res, creativeMatch[1]);
-    const actionMatch = pathname.match(/^\/api\/admin\/orders\/([a-f\d-]{36})\/(approve|reject)$/i);
+    const actionMatch = pathname.match(/^\/(?:api\/admin|admin\/api)\/orders\/([a-f\d-]{36})\/(approve|reject)$/i);
     if (req.method === 'POST' && actionMatch) return handleAdminDecision(req, res, actionMatch[1], actionMatch[2]);
     return json(res, 404, { error: 'Not found.' });
   }

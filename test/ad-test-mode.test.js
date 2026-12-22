@@ -93,8 +93,13 @@ test('no-payment test bookings require admin auth and stay unpublished', async (
   const authorization = `Basic ${Buffer.from(`admin:${ADMIN_PASSWORD}`).toString('base64')}`;
   const advertisePage = await fetch(`${baseUrl}/advertise`);
   assert.match(await advertisePage.text(), /favicon-ad\.svg/);
+  const adminScript = await fetch(`${baseUrl}/admin-ads.js`);
+  assert.equal(adminScript.status, 200);
+  assert.match(await adminScript.text(), /admin\/api\/orders/);
   const adminPage = await fetch(`${baseUrl}/admin/video-tests`, { headers: { Authorization: authorization } });
   assert.match(await adminPage.text(), /favicon-test\.svg/);
+  assert.equal((await fetch(`${baseUrl}/admin/api/orders`)).status, 401);
+  assert.equal((await fetch(`${baseUrl}/admin/api/orders`, { headers: { Authorization: authorization } })).status, 200);
   for (const icon of ['favicon-ad.svg', 'favicon-test.svg']) {
     const iconResponse = await fetch(`${baseUrl}/${icon}`);
     assert.equal(iconResponse.status, 200);
@@ -131,19 +136,19 @@ test('no-payment test bookings require admin auth and stay unpublished', async (
   assert.equal(status.status, 'upload_test');
   assert.equal(status.paymentStatus, 'not_applicable');
 
-  const adminOrders = await fetch(`${baseUrl}/api/admin/orders`, { headers: { Authorization: authorization } });
+  const adminOrders = await fetch(`${baseUrl}/admin/api/orders`, { headers: { Authorization: authorization } });
   const [order] = await adminOrders.json();
   assert.equal(order.testUpload, true);
   assert.equal(order.status, 'upload_test');
   assert.equal(order.amountCents, 0);
 
-  const creativeResponse = await fetch(`${baseUrl}/api/admin/orders/${order.id}/creative`, { headers: { Authorization: authorization } });
+  const creativeResponse = await fetch(`${baseUrl}/admin/api/orders/${order.id}/creative`, { headers: { Authorization: authorization } });
   assert.equal(creativeResponse.status, 200);
   assert.deepEqual(Buffer.from(await creativeResponse.arrayBuffer()), image);
 
   const activeCreative = await fetch(`${baseUrl}/ads/${order.id}/creative`);
   assert.equal(activeCreative.status, 404);
-  const approval = await fetch(`${baseUrl}/api/admin/orders/${order.id}/approve`, { method: 'POST', headers: { Authorization: authorization } });
+  const approval = await fetch(`${baseUrl}/admin/api/orders/${order.id}/approve`, { method: 'POST', headers: { Authorization: authorization } });
   assert.equal(approval.status, 409);
 });
 

@@ -3,7 +3,7 @@ load();
 
 async function load() {
   try {
-    const response = await fetch('/api/admin/orders');
+    const response = await fetch('/admin/api/orders');
     if (!response.ok) throw new Error('Could not load bookings.');
     const orders = await response.json();
     if (!orders.length) { list.textContent = 'No bookings yet.'; return; }
@@ -34,7 +34,7 @@ function render(order) {
     ? `No payment taken · ${order.name} · ${new Date(order.createdAt).toLocaleString()}`
     : `${order.name} · ${order.email} · ${money(order.amountCents, order.currency)} · ${new Date(order.createdAt).toLocaleString()}${order.website ? ` · ${order.website}` : ''}${delivery}`;
   const creative = document.createElement('a');
-  creative.href = `/api/admin/orders/${order.id}/creative`;
+  creative.href = `/admin/api/orders/${order.id}/creative`;
   creative.target = '_blank';
   creative.rel = 'noopener';
   creative.textContent = 'View uploaded creative';
@@ -63,7 +63,7 @@ function money(minor, currency) {
 async function decide(id, action) {
   if (action === 'reject' && !confirm('Reject this creative and issue a Stripe refund?')) return;
   try {
-    const response = await fetch(`/api/admin/orders/${id}/${action}`, { method: 'POST' });
+    const response = await fetch(`/admin/api/orders/${id}/${action}`, { method: 'POST' });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || 'Action failed.');
     load();
