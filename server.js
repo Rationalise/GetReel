@@ -105,7 +105,9 @@ const server = http.createServer((req, res) => {
         })));
       } catch (error) {
         console.error('Could not load ad bookings:', error);
-        return json(res, 503, { error: 'Ad storage could not load bookings. Verify the storage settings and check the Render logs.' });
+        const status = error.message.match(/HTTP (\d{3})/)?.[1];
+        const statusText = status ? ` (storage HTTP ${status})` : '';
+        return json(res, 503, { error: `Ad storage could not load bookings${statusText}. Verify storage settings and check the Render logs.` });
       }
     }
     if (req.method === 'GET' && pathname === '/admin/video-test') {

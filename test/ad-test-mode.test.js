@@ -9,6 +9,7 @@ const ADMIN_PASSWORD = 'temporary-test-admin-password';
 
 test('no-payment test bookings require admin auth and stay unpublished', async (t) => {
   const objects = new Map();
+  let failListings = false;
   const storageServer = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     if (req.headers.apikey !== 'test-storage-key') {
@@ -16,6 +17,10 @@ test('no-payment test bookings require admin auth and stay unpublished', async (
       return;
     }
     if (req.method === 'POST' && url.pathname === '/storage/v1/object/list/ad-creatives') {
+      if (failListings) {
+        res.writeHead(403).end();
+        return;
+      }
       const body = await readBody(req);
       const { prefix } = JSON.parse(body.toString('utf8'));
       const names = [...objects.keys()]
@@ -150,6 +155,11 @@ test('no-payment test bookings require admin auth and stay unpublished', async (
   assert.equal(activeCreative.status, 404);
   const approval = await fetch(`${baseUrl}/admin/api/orders/${order.id}/approve`, { method: 'POST', headers: { Authorization: authorization } });
   assert.equal(approval.status, 409);
+
+  failListings = true;
+  const storageFailure = await fetch(`${baseUrl}/admin/api/orders`, { headers: { Authorization: authorization } });
+  assert.equal(storageFailure.status, 503);
+  assert.match((await storageFailure.json()).error, /storage HTTP 403/);
 });
 
 function readBody(req) {

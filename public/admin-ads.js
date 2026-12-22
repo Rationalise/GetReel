@@ -11,7 +11,7 @@ async function load() {
     list.replaceChildren(...orders.map(render));
   } catch (error) {
     list.className = 'order-list order-error';
-    list.textContent = `${error.message} Check the admin password and reload.`;
+    list.textContent = error.message;
   }
 }
 
