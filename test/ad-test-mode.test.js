@@ -90,6 +90,17 @@ test('no-payment test bookings require admin auth and stay unpublished', async (
   assert.equal(config.checkoutEnabled, true);
   assert.equal(config.testBookingsEnabled, true);
 
+  const authorization = `Basic ${Buffer.from(`admin:${ADMIN_PASSWORD}`).toString('base64')}`;
+  const advertisePage = await fetch(`${baseUrl}/advertise`);
+  assert.match(await advertisePage.text(), /favicon-ad\.svg/);
+  const adminPage = await fetch(`${baseUrl}/admin/video-tests`, { headers: { Authorization: authorization } });
+  assert.match(await adminPage.text(), /favicon-test\.svg/);
+  for (const icon of ['favicon-ad.svg', 'favicon-test.svg']) {
+    const iconResponse = await fetch(`${baseUrl}/${icon}`);
+    assert.equal(iconResponse.status, 200);
+    assert.match(iconResponse.headers.get('content-type'), /image\/svg\+xml/);
+  }
+
   const form = new FormData();
   form.set('company', 'Upload test');
   form.set('name', 'Admin tester');
@@ -103,7 +114,6 @@ test('no-payment test bookings require admin auth and stay unpublished', async (
   const unauthorized = await fetch(`${baseUrl}/api/ad-orders`, { method: 'POST', body: form });
   assert.equal(unauthorized.status, 401);
 
-  const authorization = `Basic ${Buffer.from(`admin:${ADMIN_PASSWORD}`).toString('base64')}`;
   const uploaded = await fetch(`${baseUrl}/api/ad-orders`, {
     method: 'POST',
     headers: { Authorization: authorization },
