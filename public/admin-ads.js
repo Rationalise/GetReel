@@ -20,7 +20,9 @@ function render(order) {
   const head = document.createElement('div');
   head.className = 'order-head';
   const heading = document.createElement('h2');
-  heading.textContent = `${order.company} · ${order.package === '7day' ? '7 days' : '30 days'}`;
+  heading.textContent = order.testUpload
+    ? `TEST UPLOAD · ${order.company}`
+    : `${order.company} · ${order.package === '7day' ? '7 days' : '30 days'}`;
   const state = document.createElement('span');
   state.textContent = order.status.replaceAll('_', ' ');
   head.append(heading, state);
@@ -28,7 +30,9 @@ function render(order) {
   const delivery = order.status === 'running'
     ? ` · ${order.impressions || 0} image loads / ${order.clicks || 0} tracked clicks / ${order.ctrPercent || 0}% CTR · ends ${new Date(order.campaignEndsAt).toLocaleString()}`
     : '';
-  details.textContent = `${order.name} · ${order.email} · ${money(order.amountCents, order.currency)} · ${new Date(order.createdAt).toLocaleString()}${order.website ? ` · ${order.website}` : ''}${delivery}`;
+  details.textContent = order.testUpload
+    ? `No payment taken · ${order.name} · ${new Date(order.createdAt).toLocaleString()}`
+    : `${order.name} · ${order.email} · ${money(order.amountCents, order.currency)} · ${new Date(order.createdAt).toLocaleString()}${order.website ? ` · ${order.website}` : ''}${delivery}`;
   const creative = document.createElement('a');
   creative.href = `/api/admin/orders/${order.id}/creative`;
   creative.target = '_blank';

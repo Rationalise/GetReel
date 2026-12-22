@@ -119,6 +119,7 @@ const server = http.createServer((req, res) => {
     const month = getPaymentConfig('30day');
     return json(res, 200, {
       checkoutEnabled: week.ready || month.ready,
+      testBookingsEnabled: isTestBookingModeAvailable(),
       instagramLoginAvailable: !INSTAGRAM_COOKIES_FILE && isLocalHost(),
       currency: (process.env.ADS_CURRENCY || 'usd').toUpperCase(),
       prices: { '7day': week.ready ? week.amountCents : null, '30day': month.ready ? month.amountCents : null }
@@ -392,9 +393,11 @@ async function handleCreateAdOrder(req, res) {
     return json(res, 400, { error: 'Upload a JPG, PNG, or WebP ad image under 8 MB.' });
   }
   const paymentConfig = getPaymentConfig(fields.package);
-  if (!paymentConfig.ready) {
+  const testOnly = isTestBookingModeAvailable();
+  if (!paymentConfig.ready && !testOnly) {
     return json(res, 503, { error: 'Online booking is not open yet. Please contact us for current availability and pricing.' });
   }
+  if (testOnly && !isAdminAuthorized(req)) return json(res, 401, { error: 'The admin password was not accepted.' });
 
   const id = crypto.randomUUID();
   const advertiserToken = crypto.randomBytes(32).toString('base64url');
@@ -407,13 +410,14 @@ async function handleCreateAdOrder(req, res) {
     email,
     website: fields.website || '',
     package: fields.package,
-    amountCents: paymentConfig.amountCents,
+    amountCents: testOnly ? 0 : paymentConfig.amountCents,
     currency: paymentConfig.currency,
     creativeName,
     creativeMimeType: creativeType.mimeType,
     creativeBytes: creative.data.length,
-    status: 'checkout_pending',
-    paymentStatus: 'unpaid',
+    status: testOnly ? 'upload_test' : 'checkout_pending',
+    paymentStatus: testOnly ? 'not_applicable' : 'unpaid',
+    testUpload: testOnly,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString()
   };
@@ -423,6 +427,10 @@ async function handleCreateAdOrder(req, res) {
   } catch (error) {
     console.error('Could not persist the ad booking:', error);
     return json(res, 503, { error: 'We could not securely save your booking. Please try again later.' });
+  }
+
+  if (testOnly) {
+    return json(res, 201, { testMode: true, statusUrl: `/advertise/status?token=${encodeURIComponent(advertiserToken)}` });
   }
 
   try {
@@ -531,6 +539,13 @@ function getPaymentConfig(packageName) {
     && /^[a-z]{3}$/.test(currency)
     && (process.env.RENDER !== 'true' || adStorage.isRemote));
   return { ready, amountCents, currency };
+}
+
+function isTestBookingModeAvailable() {
+  return process.env.ADS_ENABLE_TEST_BOOKINGS === 'true'
+    && adStorage.isRemote
+    && !getPaymentConfig('7day').ready
+    && !getPaymentConfig('30day').ready;
 }
 
 async function createStripeCheckout(order) {

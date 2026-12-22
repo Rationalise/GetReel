@@ -27,7 +27,11 @@ async function refreshStatus() {
     document.querySelector('#booking-price').textContent = priceFormat.format(order.amountCents / (10 ** priceFormat.resolvedOptions().maximumFractionDigits));
     document.querySelector('#booking-payment').textContent = order.paymentStatus.replaceAll('_', ' ');
 
-    if (order.status === 'paid_pending_review') {
+    if (order.status === 'upload_test') {
+      title.textContent = 'Upload test saved';
+      copy.textContent = 'The image upload was saved for admin review. No payment was taken.';
+      stopped = true;
+    } else if (order.status === 'paid_pending_review') {
       title.textContent = 'Payment received';
       copy.textContent = 'Your ad is awaiting review. The campaign starts after approval.';
     } else if (order.status === 'running') {

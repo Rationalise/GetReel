@@ -1,0 +1,166 @@
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const http = require('node:http');
+const path = require('node:path');
+const { test } = require('node:test');
+
+const ROOT = path.join(__dirname, '..');
+const ADMIN_PASSWORD = 'temporary-test-admin-password';
+
+test('no-payment test bookings require admin auth and stay unpublished', async (t) => {
+  const objects = new Map();
+  const storageServer = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    if (req.headers.apikey !== 'test-storage-key') {
+      res.writeHead(401).end();
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/storage/v1/object/list/ad-creatives') {
+      const body = await readBody(req);
+      const { prefix } = JSON.parse(body.toString('utf8'));
+      const names = [...objects.keys()]
+        .filter((name) => name.startsWith(`${prefix}/`))
+        .map((name) => name.slice(prefix.length + 1).split('/')[0]);
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify([...new Set(names)].map((name) => ({ name }))));
+      return;
+    }
+    const objectPath = decodeURIComponent(url.pathname.split('/storage/v1/object/ad-creatives/')[1] || '');
+    if (!objectPath) {
+      res.writeHead(404).end();
+      return;
+    }
+    if (req.method === 'POST') {
+      objects.set(objectPath, await readBody(req));
+      res.writeHead(200).end();
+      return;
+    }
+    const object = objects.get(objectPath);
+    if (!object) {
+      res.writeHead(404).end();
+      return;
+    }
+    res.writeHead(200).end(object);
+  });
+
+  await listen(storageServer);
+  const storagePort = storageServer.address().port;
+  const appPort = await findAvailablePort();
+  const app = spawn(process.execPath, ['server.js'], {
+    cwd: ROOT,
+    env: {
+      ...process.env,
+      HOST: '127.0.0.1',
+      PORT: String(appPort),
+      RENDER: 'true',
+      ADS_ADMIN_PASSWORD: ADMIN_PASSWORD,
+      ADS_ENABLE_TEST_BOOKINGS: 'true',
+      SUPABASE_URL: `http://127.0.0.1:${storagePort}`,
+      SUPABASE_SERVICE_ROLE_KEY: 'test-storage-key',
+      SUPABASE_STORAGE_BUCKET: 'ad-creatives',
+      STRIPE_SECRET_KEY: '',
+      STRIPE_WEBHOOK_SECRET: ''
+    },
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  let appOutput = '';
+  app.stdout.on('data', (chunk) => { appOutput += chunk.toString(); });
+  app.stderr.on('data', (chunk) => { appOutput += chunk.toString(); });
+  t.after(async () => {
+    app.kill();
+    await closeServer(storageServer);
+  });
+
+  const baseUrl = `http://127.0.0.1:${appPort}`;
+  let configResponse;
+  const startupDeadline = Date.now() + 10000;
+  while (Date.now() < startupDeadline) {
+    if (app.exitCode !== null) throw new Error(`GetReel exited during startup: ${appOutput}`);
+    try {
+      configResponse = await fetch(`${baseUrl}/api/config`);
+      break;
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+  assert.ok(configResponse, `GetReel did not start in time: ${appOutput}`);
+  const config = await configResponse.json();
+  assert.equal(config.checkoutEnabled, false);
+  assert.equal(config.testBookingsEnabled, true);
+
+  const form = new FormData();
+  form.set('company', 'Upload test');
+  form.set('name', 'Admin tester');
+  form.set('email', 'admin@example.com');
+  form.set('website', 'https://example.com');
+  form.set('package', '7day');
+  form.set('rights', 'on');
+  const image = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]);
+  form.set('creative', new Blob([image], { type: 'image/png' }), 'test.png');
+
+  const unauthorized = await fetch(`${baseUrl}/api/ad-orders`, { method: 'POST', body: form });
+  assert.equal(unauthorized.status, 401);
+
+  const authorization = `Basic ${Buffer.from(`admin:${ADMIN_PASSWORD}`).toString('base64')}`;
+  const uploaded = await fetch(`${baseUrl}/api/ad-orders`, {
+    method: 'POST',
+    headers: { Authorization: authorization },
+    body: form
+  });
+  const uploadedBody = await uploaded.text();
+  assert.equal(uploaded.status, 201, uploadedBody);
+  const result = JSON.parse(uploadedBody);
+  assert.equal(result.testMode, true);
+  assert.equal(typeof result.checkoutUrl, 'undefined');
+
+  const token = new URL(result.statusUrl, baseUrl).searchParams.get('token');
+  const statusResponse = await fetch(`${baseUrl}/api/ad-orders/${encodeURIComponent(token)}`);
+  const status = await statusResponse.json();
+  assert.equal(status.status, 'upload_test');
+  assert.equal(status.paymentStatus, 'not_applicable');
+
+  const adminOrders = await fetch(`${baseUrl}/api/admin/orders`, { headers: { Authorization: authorization } });
+  const [order] = await adminOrders.json();
+  assert.equal(order.testUpload, true);
+  assert.equal(order.status, 'upload_test');
+  assert.equal(order.amountCents, 0);
+
+  const creativeResponse = await fetch(`${baseUrl}/api/admin/orders/${order.id}/creative`, { headers: { Authorization: authorization } });
+  assert.equal(creativeResponse.status, 200);
+  assert.deepEqual(Buffer.from(await creativeResponse.arrayBuffer()), image);
+
+  const activeCreative = await fetch(`${baseUrl}/ads/${order.id}/creative`);
+  assert.equal(activeCreative.status, 404);
+  const approval = await fetch(`${baseUrl}/api/admin/orders/${order.id}/approve`, { method: 'POST', headers: { Authorization: authorization } });
+  assert.equal(approval.status, 409);
+});
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    req.on('data', (chunk) => chunks.push(chunk));
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+function listen(server) {
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+}
+
+async function findAvailablePort() {
+  const server = http.createServer();
+  await listen(server);
+  const { port } = server.address();
+  await closeServer(server);
+  return port;
+}
+
+function closeServer(server) {
+  return new Promise((resolve, reject) => {
+    if (!server.listening) return resolve();
+    server.close((error) => error ? reject(error) : resolve());
+  });
+}

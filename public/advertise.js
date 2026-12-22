@@ -4,6 +4,7 @@ const button = document.querySelector('#checkout-button');
 const creativeInput = form.querySelector('[name="creative"]');
 const preview = document.querySelector('#creative-preview');
 let previewUrl = '';
+let testMode = false;
 
 document.querySelector('#year').textContent = new Date().getFullYear();
 loadBookingConfig();
@@ -34,18 +35,34 @@ form.addEventListener('submit', async (event) => {
     return;
   }
   button.disabled = true;
-  button.textContent = 'Preparing secure checkout…';
-  setStatus('Uploading your image and creating your booking.');
+  button.textContent = testMode ? 'Saving test upload…' : 'Preparing secure checkout…';
+  setStatus(testMode ? 'Uploading your image in admin-only test mode. No payment will be taken.' : 'Uploading your image and creating your booking.');
   try {
-    const response = await fetch('/api/ad-orders', { method: 'POST', body: new FormData(form) });
+    const headers = {};
+    if (testMode) {
+      const password = window.prompt('Enter the admin password to authorize this no-payment upload test.');
+      if (!password) {
+        button.disabled = false;
+        button.textContent = 'Upload test creative (no payment)';
+        setStatus('Test upload cancelled.');
+        return;
+      }
+      headers.Authorization = makeBasicAuthorization('admin', password);
+    }
+    const response = await fetch('/api/ad-orders', { method: 'POST', headers, body: new FormData(form) });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || 'We couldn’t create the booking.');
     sessionStorage.setItem('reelgrab-ad-status', result.statusUrl);
+    if (result.testMode) {
+      window.location.assign(result.statusUrl);
+      return;
+    }
     window.location.assign(result.checkoutUrl);
   } catch (error) {
     setStatus(error.message || 'Something went wrong. Please try again.', true);
     button.disabled = false;
-    button.innerHTML = 'Continue to secure payment <span aria-hidden="true">↗</span>';
+    if (testMode) button.textContent = 'Upload test creative (no payment)';
+    else button.innerHTML = 'Continue to secure payment <span aria-hidden="true">↗</span>';
   }
 });
 
@@ -53,6 +70,13 @@ async function loadBookingConfig() {
   try {
     const response = await fetch('/api/config');
     const config = await response.json();
+    if (config.testBookingsEnabled) {
+      testMode = true;
+      setStatus('Admin-only test mode is enabled. No payment will be taken.');
+      button.disabled = false;
+      button.textContent = 'Upload test creative (no payment)';
+      return;
+    }
     if (!config.checkoutEnabled) {
       setStatus('Online booking is not open yet. Contact us for current rates and availability.');
       button.disabled = true;
@@ -75,6 +99,13 @@ async function loadBookingConfig() {
   } catch {
     setStatus('Could not load booking options. Please try again later.', true);
   }
+}
+
+function makeBasicAuthorization(username, password) {
+  const bytes = new TextEncoder().encode(`${username}:${password}`);
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return `Basic ${btoa(binary)}`;
 }
 
 function money(cents, currency) {
