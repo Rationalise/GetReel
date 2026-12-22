@@ -35,7 +35,7 @@ if (slot) {
         }, { once: true });
       }
       link.append(image);
-      slot.querySelector('.ad-placeholder')?.remove();
+      slot.querySelector('.site-banner-placeholder, .ad-placeholder')?.remove();
       slot.append(link);
     })
     .catch(() => {
