@@ -194,12 +194,7 @@ const server = http.createServer(async (req, res) => {
       ];
       const instagramUrl = isInstagramUrl(videoUrl);
       const youtubeUrl = isYouTubeUrl(videoUrl);
-      reportProgress(jobId, {
-        state: 'preparing',
-        message: instagramUrl ? 'Preparing the signed-in Instagram session…'
-          : youtubeUrl && YOUTUBE_COOKIES_FILE ? 'Preparing the signed-in YouTube session…'
-            : 'Getting the video ready…'
-      });
+      reportProgress(jobId, { state: 'preparing', message: 'Getting the video ready…' });
       if (instagramUrl) {
         try {
           if (INSTAGRAM_COOKIES_FILE) {
