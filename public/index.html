@@ -6,6 +6,17 @@
   <meta name="theme-color" content="#f7f6f2">
   <meta name="description" content="Download public videos from Instagram, Facebook, YouTube, and TikTok. Paste a link and save the video to your device." />
   <title>GetReel — Download videos by link</title>
+  <script>
+    let savedTheme;
+    try {
+      savedTheme = localStorage.getItem('getreel-theme');
+    } catch (error) {
+      console.error('Could not read the saved theme preference:', error);
+    }
+    document.documentElement.dataset.theme = savedTheme === 'dark' || savedTheme === 'light'
+      ? savedTheme
+      : window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  </script>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -16,24 +27,30 @@
 <body>
   <header class="topbar">
     <a class="brand" href="/" aria-label="GetReel home"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M8 5.5A2.5 2.5 0 0 0 5.5 8v16A2.5 2.5 0 0 0 8 26.5h16a2.5 2.5 0 0 0 2.5-2.5V8A2.5 2.5 0 0 0 24 5.5H8Z"/><path d="m13 11 8 5-8 5V11Z"/></svg></span><span>getreel<span class="brand-dot">.</span></span></a>
+    <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Switch to dark mode" aria-pressed="false"><span id="theme-icon" aria-hidden="true">☾</span><span id="theme-label">Dark mode</span></button>
   </header>
   <main>
     <aside class="ad-slot ad-top" id="ad-slot" aria-label="Advertisement"><span class="ad-label">ADVERTISEMENT</span><span class="ad-placeholder">Ad placement</span></aside>
     <section class="download-panel" aria-labelledby="page-title">
       <div class="eyebrow"><span></span> GETREEL</div>
       <h1 id="page-title">Save a video<br>with one link.</h1>
-      <p class="intro">Paste a public video link. We’ll download it to your device.</p>
+      <p class="intro">Paste a public video link and press Download. Add more while it runs; we’ll process your queue one at a time.</p>
       <form class="download-form" id="download" method="post" action="/api/download" target="download-frame">
         <label class="sr-only" for="video-url">Video link</label>
         <span class="link-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10 13.5a4.5 4.5 0 0 0 6.36 0l3-3A4.5 4.5 0 0 0 13 4.14l-1.72 1.72M14 10.5a4.5 4.5 0 0 0-6.36 0l-3 3A4.5 4.5 0 0 0 14 19.86l1.72-1.72"/></svg></span>
-        <input id="video-url" name="url" type="url" inputmode="url" placeholder="Paste your video link" autocomplete="url" required>
+        <input id="video-url" name="video-url" type="url" inputmode="url" placeholder="Paste your video link" autocomplete="url" required>
         <button class="clear-button" type="button" id="clear-button" aria-label="Clear video link" hidden>×</button>
-        <input id="job-id" name="jobId" type="hidden">
         <button class="paste-button" type="button" id="paste-button">Paste</button>
         <button class="submit-button" type="submit">Download video <span aria-hidden="true">↓</span></button>
       </form>
       <p class="form-message" id="form-message" role="status" aria-live="polite"></p>
-      <button class="instagram-login-link" type="button" id="instagram-login" hidden>Sign in to Instagram for restricted reels</button>
+      <section class="download-queue" id="download-queue" aria-labelledby="queue-title" hidden>
+        <div class="queue-heading">
+          <h2 id="queue-title">Download queue <span id="queue-count">0</span></h2>
+          <button class="clear-finished-button" id="clear-finished" type="button">Clear finished</button>
+        </div>
+        <ol class="queue-list" id="queue-list"></ol>
+      </section>
       <section class="progress-panel" id="progress-panel" aria-live="polite" hidden>
         <div class="progress-heading"><span id="progress-label">Getting the video ready…</span><span id="progress-percent"></span></div>
         <div class="progress-track" id="progress-track" role="progressbar" aria-label="Download progress" aria-valuemin="0" aria-valuemax="100">
@@ -41,6 +58,10 @@
         </div>
         <p class="progress-detail" id="progress-detail">The download will start as soon as the video is ready.</p>
       </section>
+      <form id="queue-download-form" method="post" action="/api/download" target="download-frame" hidden>
+        <input id="download-url" name="url" type="hidden">
+        <input id="job-id" name="jobId" type="hidden">
+      </form>
       <iframe class="download-frame" id="download-frame" name="download-frame" title="Download status"></iframe>
       <div class="platforms" aria-label="Supported sites">
         <span class="platforms-label">SUPPORTED SITES</span>

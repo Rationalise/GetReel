@@ -10,6 +10,8 @@ const startButton = document.querySelector('#start-tests');
 const cancelButton = document.querySelector('#cancel-tests');
 const summary = document.querySelector('#test-summary');
 const list = document.querySelector('#video-test-list');
+const chooseDownloadFolderButton = document.querySelector('#choose-download-folder');
+const folderStatus = document.querySelector('#folder-status');
 const form = document.querySelector('#download-form');
 const frame = document.querySelector('#download-frame');
 const urlInput = form.querySelector('[name="url"]');
@@ -17,15 +19,25 @@ const jobIdInput = form.querySelector('[name="jobId"]');
 const rows = tests.map(createTestRow);
 let progressEvents = null;
 let finishActiveTest = null;
+let activeJobId = null;
+let activeRequestController = null;
 let cancelRequested = false;
 let running = false;
+let selectedDirectory = null;
 
 list.replaceChildren(...rows.map((row) => row.element));
 startButton.addEventListener('click', runTests);
 cancelButton.addEventListener('click', cancelTests);
+chooseDownloadFolderButton.addEventListener('click', chooseDownloadFolder);
+if (typeof window.showDirectoryPicker !== 'function') {
+  chooseDownloadFolderButton.disabled = true;
+  folderStatus.textContent = 'This browser cannot save directly to a chosen folder. Browser settings control duplicate filenames.';
+} else {
+  folderStatus.textContent = 'Optional: choose a folder to overwrite matching filenames instead of using browser downloads.';
+}
 
 window.addEventListener('message', (event) => {
-  if (event.origin !== window.location.origin || event.source !== frame.contentWindow || !finishActiveTest) return;
+  if (event.origin !== window.location.origin || event.source !== frame.contentWindow || !finishActiveTest || event.data?.jobId !== activeJobId) return;
   if (event.data?.type === 'reelgrab-download-error') finishActiveTest('failed', event.data.message || 'The download request failed.');
 });
 
@@ -59,18 +71,37 @@ function createTestRow(test) {
   return { element, status, detail, progress };
 }
 
+async function chooseDownloadFolder() {
+  try {
+    selectedDirectory = await window.showDirectoryPicker({ mode: 'readwrite' });
+    folderStatus.textContent = `Selected "${selectedDirectory.name}". Existing files with matching names will be overwritten.`;
+  } catch (error) {
+    if (error.name === 'AbortError') return;
+    console.error('Could not access the selected download folder:', error);
+    folderStatus.textContent = 'Could not access that folder. Choose another folder and try again.';
+  }
+}
+
 async function runTests() {
   if (running) return;
   running = true;
   cancelRequested = false;
   startButton.disabled = true;
   cancelButton.hidden = false;
+  chooseDownloadFolderButton.disabled = true;
   rows.forEach((row) => setTestRow(row, 'pending', 'Waiting to run.', 0));
-  summary.textContent = 'Testing sites sequentially… successful checks will download each video.';
+  summary.textContent = selectedDirectory
+    ? `Testing sites sequentially… saving into "${selectedDirectory.name}".`
+    : 'Testing sites sequentially… successful checks will download each video.';
 
   for (let index = 0; index < tests.length; index += 1) {
     if (cancelRequested) break;
-    await runTest(index);
+    try {
+      await runTest(index);
+    } catch (error) {
+      console.error('Video site check failed unexpectedly:', error);
+      setTestRow(rows[index], 'failed', 'The check could not be completed. The next link will continue.');
+    }
     if (!cancelRequested && index < tests.length - 1) await delay(350);
   }
 
@@ -84,6 +115,7 @@ async function runTests() {
   running = false;
   startButton.disabled = false;
   cancelButton.hidden = true;
+  chooseDownloadFolderButton.disabled = typeof window.showDirectoryPicker !== 'function';
 }
 
 function runTest(index) {
@@ -91,10 +123,21 @@ function runTest(index) {
     const row = rows[index];
     const test = tests[index];
     const jobId = crypto.randomUUID();
+    activeJobId = jobId;
     let settled = false;
     let submitted = false;
     let timeout;
-    const events = new EventSource(`/api/progress?id=${encodeURIComponent(jobId)}`);
+    let events;
+    try {
+      events = new EventSource(`/api/progress?id=${encodeURIComponent(jobId)}`);
+    } catch (error) {
+      console.error('Could not open download progress:', error);
+      setTestRow(row, 'failed', 'Could not connect to download progress. The next link will continue.');
+      resolve();
+      return;
+    }
+    const requestController = new AbortController();
+    activeRequestController = requestController;
     progressEvents = events;
     setTestRow(row, 'running', 'Connecting to the downloader…', 0);
 
@@ -102,9 +145,12 @@ function runTest(index) {
       if (settled) return;
       settled = true;
       clearTimeout(timeout);
+      requestController.abort();
       events.close();
       if (progressEvents === events) progressEvents = null;
       if (finishActiveTest === finish) finishActiveTest = null;
+      if (activeJobId === jobId) activeJobId = null;
+      if (activeRequestController === requestController) activeRequestController = null;
       setTestRow(row, state, detail, state === 'success' ? 100 : row.progress.value);
       resolve();
     };
@@ -113,18 +159,34 @@ function runTest(index) {
     const submitDownload = () => {
       if (submitted || settled || cancelRequested) return;
       submitted = true;
-      urlInput.value = test.url;
-      jobIdInput.value = jobId;
-      form.submit();
       timeout = setTimeout(() => {
         finish('failed', 'Timed out waiting for the server. The remaining links will continue.');
         frame.src = 'about:blank';
       }, 10 * 60 * 1000);
+      if (selectedDirectory) {
+        saveToDirectory(test, jobId, selectedDirectory, requestController.signal)
+          .then((filename) => finish('success', `Saved ${filename}; matching files are overwritten.`))
+          .catch((error) => {
+            if (settled) return;
+            console.error('Could not save the test video:', error);
+            finish('failed', error.message || 'Could not save this video to the selected folder.');
+          });
+        return;
+      }
+      urlInput.value = test.url;
+      jobIdInput.value = jobId;
+      try {
+        form.submit();
+      } catch (error) {
+        console.error('Could not start the test download:', error);
+        finish('failed', 'Could not start this download. The remaining links will continue.');
+      }
     };
 
     events.onopen = submitDownload;
     events.onerror = () => {
       if (!submitted) submitDownload();
+      else if (events.readyState === EventSource.CLOSED) finish('failed', 'The progress connection closed unexpectedly. The remaining links will continue.');
     };
     events.onmessage = (event) => {
       let payload;
@@ -140,10 +202,41 @@ function runTest(index) {
         setTestRow(row, 'running', `${Math.round(percent)}%${transfer ? ` · ${transfer}` : ''}`, percent);
         return;
       }
-      if (payload.state === 'complete') finish('success', payload.message || 'Download sent to your browser.');
+      if (payload.state === 'complete' && !selectedDirectory) finish('success', payload.message || 'Download sent to your browser.');
       if (payload.state === 'error') finish('failed', payload.message || 'The downloader reported an error.');
     };
   });
+}
+
+async function saveToDirectory(test, jobId, directory, signal) {
+  const response = await fetch('/api/download', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url: test.url, jobId }),
+    signal
+  });
+  if (!response.ok) {
+    let result;
+    try { result = await response.json(); } catch { result = null; }
+    throw new Error(result?.error || `The download failed with HTTP ${response.status}.`);
+  }
+  if (!response.body) throw new Error('The server returned an empty video response.');
+
+  const filename = getDownloadFilename(response.headers.get('Content-Disposition'));
+  const file = await directory.getFileHandle(filename, { create: true });
+  const writable = await file.createWritable();
+  await response.body.pipeTo(writable, { signal });
+  return filename;
+}
+
+function getDownloadFilename(disposition) {
+  const encodedName = disposition?.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+  const plainName = disposition?.match(/filename="?([^";]+)"?/i)?.[1];
+  let filename = plainName || 'video.mp4';
+  if (encodedName) {
+    try { filename = decodeURIComponent(encodedName); } catch { filename = plainName || 'video.mp4'; }
+  }
+  return filename.replace(/[<>:"/\\|?*\u0000-\u001f\u007f]/g, '_') || 'video.mp4';
 }
 
 function setTestRow(row, state, detail, percent) {
@@ -161,6 +254,7 @@ function cancelTests() {
   cancelButton.disabled = true;
   summary.textContent = 'Cancelling after the current request stops…';
   if (finishActiveTest) finishActiveTest('cancelled', 'Cancelled by you.');
+  if (activeRequestController) activeRequestController.abort();
   if (progressEvents) progressEvents.close();
   frame.src = 'about:blank';
   setTimeout(() => { cancelButton.disabled = false; }, 0);

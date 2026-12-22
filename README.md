@@ -1,6 +1,6 @@
 # GetReel
 
-A responsive starter website for saving public videos from Instagram, Facebook, YouTube, and TikTok. It includes a one field paste flow, a simple download endpoint, and a reserved ad placement.
+A responsive website for saving public videos from Instagram, Facebook, YouTube, and TikTok. Add links to a sequential download queue, choose light or dark mode, and use the reserved ad placement.
 
 ## Run locally
 
@@ -14,7 +14,7 @@ Open http://127.0.0.1:3000. To listen on a different interface or port, set `HOS
 
 On Windows, `.\start-windows.ps1` locates yt-dlp, makes WinGet-installed Deno and FFmpeg available to it, and creates a temporary CA bundle from Windows' trusted root certificates for SSL verification.
 
-For every Instagram download, GetReel uses the account signed in through its persistent local browser profile. Click **Sign in to Instagram for restricted reels** on the server machine and sign in there; the profile is stored in `data/instagram-browser/`. The session cookies are written to a temporary file for yt-dlp to handle Instagram's segmented video streams, then removed after the download. The sign-in window is disabled when the server listens on a non-loopback host, so authenticate the profile locally on the server before making it available to visitors. Restrict access and add rate limiting before exposing the service publicly, since all Instagram requests use this shared server account.
+For every Instagram download, GetReel uses the account signed in through its persistent local browser profile. To sign in on the server machine, open `http://127.0.0.1:3000/api/instagram/login` in a browser there and complete login in the opened window; the profile is stored in `data/instagram-browser/`. The session cookies are written to a temporary file for yt-dlp to handle Instagram's segmented video streams, then removed after the download. This sign-in endpoint is available only from the local server, so authenticate the profile locally before making it available to visitors. Restrict access and add rate limiting before exposing the service publicly, since all Instagram requests use this shared server account.
 
 ### Use a signed-in Instagram account on Render
 
@@ -44,7 +44,7 @@ YouTube cookies are active account credentials. Never commit or share the file; 
 
 ### Test all supported video sites
 
-The owner-only test page at `/admin/video-tests` runs the five current sample links sequentially, starts browser downloads for successful results, and displays a status and failure reason for each. It uses the existing `ADS_ADMIN_PASSWORD` for Basic Authentication; set a strong unique value in Render → **Environment** if it is not already configured. Open `https://YOUR_DOMAIN/admin/video-tests` from any device, enter the admin password when prompted, then choose **Test and download all 5**. Your browser may ask permission for multiple downloads.
+The owner-only test page at `/admin/video-tests` runs the five current sample links sequentially and displays a status and failure reason for each. On browsers that support the File System Access API, choose a save folder to stream videos directly into it and overwrite matching filenames; otherwise downloads use the browser’s normal download behavior, which may ask permission for multiple files and does not let the site replace existing files. It uses the existing `ADS_ADMIN_PASSWORD` for Basic Authentication; set a strong unique value in Render → **Environment** if it is not already configured. Open `https://YOUR_DOMAIN/admin/video-tests` from any device, enter a username and the admin password when prompted, optionally choose a save folder, then choose **Test and download all 5**.
 
 The server streams the video directly to the browser and does not retain it. The page shows yt-dlp's live download percentage, speed, and ETA. Downloads use the video title as the filename and go to the browser's configured download location; to avoid a save-location prompt, set Downloads as the browser's default folder and turn off its “ask where to save” option. A website cannot override the browser's download-location preference. Fragmented video formats use up to 16 concurrent fragment downloads with a larger transfer buffer for improved throughput; the platform or network may still limit speed. It accepts Instagram post/Reel URLs, Facebook Reel/video URLs (including `fb.watch` links), YouTube watch/Shorts/live/short URLs, and TikTok video/share URLs. Private Instagram posts are not supported; for public posts that require age verification, downloads work only when the signed-in account is allowed to view them. These platforms may change access behavior, and the downloader may need updates as a result.
 

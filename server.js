@@ -21,6 +21,8 @@ const YOUTUBE_COOKIES_FILE = process.env.YOUTUBE_COOKIES_FILE || '';
 let instagramLoginContext = null;
 let instagramCookieQueue = Promise.resolve();
 const progressStreams = new Map();
+const progressResults = new Map();
+const PROGRESS_RESULT_TTL_MS = 10 * 60 * 1000;
 const isLocalHost = () => ['127.0.0.1', 'localhost', '::1'].includes(HOST.replace(/^\[|\]$/g, '').toLowerCase());
 const isInstagramUrl = (value) => {
   try { return ['instagram.com', 'www.instagram.com', 'm.instagram.com'].includes(new URL(value).hostname); }
@@ -86,6 +88,10 @@ const server = http.createServer(async (req, res) => {
   if (pathname.startsWith('/admin') || pathname.startsWith('/api/admin/')) {
     if (!isAdminAuthorized(req)) return requireAdmin(res);
     if (req.method === 'GET' && pathname === '/admin/ads') return sendFile(res, path.join(__dirname, 'public', 'admin-ads.html'), 'text/html; charset=utf-8');
+    if (req.method === 'GET' && pathname === '/admin/video-test') {
+      res.writeHead(302, { Location: '/admin/video-tests', 'Cache-Control': 'no-store' });
+      return res.end();
+    }
     if (req.method === 'GET' && pathname === '/admin/video-tests') return sendFile(res, path.join(__dirname, 'public', 'video-tests.html'), 'text/html; charset=utf-8');
     if (req.method === 'GET' && pathname === '/api/admin/orders') {
       return json(res, 200, listAdOrders().map(({ advertiserToken, stripeSessionId, paymentIntentId, ...order }) => ({
@@ -136,6 +142,12 @@ const server = http.createServer(async (req, res) => {
       'X-Accel-Buffering': 'no'
     });
     res.write('data: {"state":"connected"}\n\n');
+    const previousResult = progressResults.get(jobId);
+    if (previousResult && previousResult.expiresAt > Date.now()) {
+      res.write(`data: ${JSON.stringify(previousResult.payload)}\n\n`);
+      return res.end();
+    }
+    if (previousResult) progressResults.delete(jobId);
     if (!progressStreams.has(jobId)) progressStreams.set(jobId, new Set());
     progressStreams.get(jobId).add(res);
     const heartbeat = setInterval(() => res.write(': keep-alive\n\n'), 15000);
@@ -165,7 +177,7 @@ const server = http.createServer(async (req, res) => {
       } catch { return respondError(req, res, 400, 'Please enter a valid video link.'); }
       if (typeof videoUrl !== 'string' || !validVideoUrl(videoUrl)) {
         reportProgress(jobId, { state: 'error', message: 'That link doesn’t look like a supported video URL.' });
-        return respondError(req, res, 400, 'That link doesn’t look like a supported video URL.');
+        return respondError(req, res, 400, 'That link doesn’t look like a supported video URL.', jobId);
       }
 
       // Keep only the title metadata temporarily. The video itself streams directly
@@ -183,7 +195,7 @@ const server = http.createServer(async (req, res) => {
       const failBeforeStream = (message) => {
         if (started || res.headersSent) return;
         reportProgress(jobId, { state: 'error', message });
-        respondError(req, res, 422, message);
+        respondError(req, res, 422, message, jobId);
       };
       const downloaderArgs = [
         '--no-playlist', '--no-warnings', '--newline', '--no-colors', '--js-runtimes', 'node', '--concurrent-fragments', '16', '--buffer-size', '1M',
@@ -280,9 +292,9 @@ const server = http.createServer(async (req, res) => {
         if (!started) {
           logDownloaderFailure(videoUrl, code, errorText);
           failBeforeStream(code === 0 ? 'The platform did not return a video for that link.' : describeDownloadError(errorText));
-        } else if (started && code !== 0 && !res.writableEnded) {
+        } else if (started && code !== 0) {
           reportProgress(jobId, { state: 'error', message: 'The download stopped before it finished.' });
-          res.destroy();
+          if (!res.writableEnded) res.destroy();
         } else if (code === 0) {
           reportProgress(jobId, { state: 'complete', percent: 100, message: 'Download sent to your browser.' });
         }
@@ -718,14 +730,23 @@ function sendFile(res, filename, type) {
 
 function reportProgress(jobId, payload) {
   if (!jobId) return;
+  if (payload.state === 'complete' || payload.state === 'error') {
+    const result = { payload, expiresAt: Date.now() + PROGRESS_RESULT_TTL_MS };
+    progressResults.set(jobId, result);
+    const cleanup = setTimeout(() => {
+      if (progressResults.get(jobId) === result) progressResults.delete(jobId);
+    }, PROGRESS_RESULT_TTL_MS);
+    cleanup.unref();
+  }
   const message = `data: ${JSON.stringify(payload)}\n\n`;
   for (const client of progressStreams.get(jobId) || []) client.write(message);
 }
 
-function respondError(req, res, status, message) {
+function respondError(req, res, status, message, jobId = null) {
   if ((req.headers['content-type'] || '').includes('application/x-www-form-urlencoded')) {
     const safeMessage = JSON.stringify(message).replace(/</g, '\\u003c');
-    const html = `<!doctype html><meta charset="utf-8"><script>parent.postMessage({type:"reelgrab-download-error",message:${safeMessage}},location.origin)</script>`;
+    const safeJobId = JSON.stringify(jobId);
+    const html = `<!doctype html><meta charset="utf-8"><script>parent.postMessage({type:"reelgrab-download-error",message:${safeMessage},jobId:${safeJobId}},location.origin)</script>`;
     res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
     res.end(html);
     return;

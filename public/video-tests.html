@@ -19,11 +19,13 @@
     <p class="video-tests-kicker">PRIVATE ADMIN TOOL</p>
     <h1>Video site check</h1>
     <p class="video-tests-intro">Test the five sample links one at a time. Successful tests start a download in your browser; failed tests show the reason returned by GetReel.</p>
-    <p class="video-tests-note">Your browser may ask you to allow multiple downloads from this site. This page uses the server’s configured platform sessions.</p>
+    <p class="video-tests-note">Choose a save folder to overwrite files with matching names. Otherwise, your browser controls duplicate filenames and may ask to allow multiple downloads.</p>
     <div class="video-tests-actions">
+      <button class="video-tests-cancel" id="choose-download-folder" type="button">Choose save folder</button>
       <button class="video-tests-start" id="start-tests" type="button">Test and download all 5</button>
       <button class="video-tests-cancel" id="cancel-tests" type="button" hidden>Cancel run</button>
     </div>
+    <p class="video-tests-folder-status" id="folder-status" role="status" aria-live="polite"></p>
     <p class="video-tests-summary" id="test-summary" role="status" aria-live="polite">Ready to test.</p>
     <ol class="video-test-list" id="video-test-list"></ol>
     <form id="download-form" method="post" action="/api/download" target="download-frame" hidden>
