@@ -56,3 +56,5 @@
 :root[data-theme=dark] .ad-slot.ad-top{border-color:#4b455f}
 @media(max-width:600px){.download-queue{padding:14px 12px}.queue-item{gap:7px;padding:10px}.queue-item-side{min-width:68px}.queue-item-progress{width:70px}}
 @media(prefers-reduced-motion:reduce){.theme-toggle{transition:none}}
+.ad-slot.ad-top .ad-placeholder{padding:8px 12px;border:1px dashed currentColor;border-radius:6px;background:var(--paper)}
+.ad-slot .live-ad img{object-fit:contain;background:var(--paper)}
