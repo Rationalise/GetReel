@@ -180,9 +180,12 @@ async function renderHomepagePreview(imageUrl) {
 }
 
 function revealHomepagePreview() {
-  homepagePreview.scrollIntoView({
-    behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
-    block: 'start'
+  requestAnimationFrame(() => {
+    const top = homepagePreview.getBoundingClientRect().top + window.scrollY;
+    window.scrollTo({
+      top: Math.max(0, top - 8),
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+    });
   });
 }
 
