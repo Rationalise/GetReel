@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require('playwright');
-const { formatNetscapeCookies, hasInstagramSessionCookie } = require('./lib/instagram-cookies');
+const { formatNetscapeCookies, hasInstagramSessionCookie, hasYouTubeCookieEntries } = require('./lib/netscape-cookies');
 
 loadLocalEnv();
 
@@ -17,12 +17,17 @@ const AD_UPLOAD_LIMIT = 8 * 1024 * 1024;
 const AD_ORDER_DIR = path.join(__dirname, 'data', 'ad-orders');
 const INSTAGRAM_BROWSER_PROFILE = path.join(__dirname, 'data', 'instagram-browser');
 const INSTAGRAM_COOKIES_FILE = process.env.INSTAGRAM_COOKIES_FILE || '';
+const YOUTUBE_COOKIES_FILE = process.env.YOUTUBE_COOKIES_FILE || '';
 let instagramLoginContext = null;
 let instagramCookieQueue = Promise.resolve();
 const progressStreams = new Map();
 const isLocalHost = () => ['127.0.0.1', 'localhost', '::1'].includes(HOST.replace(/^\[|\]$/g, '').toLowerCase());
 const isInstagramUrl = (value) => {
   try { return ['instagram.com', 'www.instagram.com', 'm.instagram.com'].includes(new URL(value).hostname); }
+  catch { return false; }
+};
+const isYouTubeUrl = (value) => {
+  try { return ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtu.be'].includes(new URL(value).hostname); }
   catch { return false; }
 };
 const validVideoUrl = (value) => {
@@ -188,7 +193,13 @@ const server = http.createServer(async (req, res) => {
         '--output', '-', '--', videoUrl
       ];
       const instagramUrl = isInstagramUrl(videoUrl);
-      reportProgress(jobId, { state: 'preparing', message: instagramUrl ? 'Preparing the signed-in Instagram session…' : 'Getting the video ready…' });
+      const youtubeUrl = isYouTubeUrl(videoUrl);
+      reportProgress(jobId, {
+        state: 'preparing',
+        message: instagramUrl ? 'Preparing the signed-in Instagram session…'
+          : youtubeUrl && YOUTUBE_COOKIES_FILE ? 'Preparing the signed-in YouTube session…'
+            : 'Getting the video ready…'
+      });
       if (instagramUrl) {
         try {
           if (INSTAGRAM_COOKIES_FILE) {
@@ -212,6 +223,18 @@ const server = http.createServer(async (req, res) => {
           return failBeforeStream(INSTAGRAM_COOKIES_FILE
             ? 'The configured Instagram session file is missing or invalid. Check the Render Secret File and redeploy.'
             : 'Could not read GetReel’s local Instagram session. Open the GetReel sign-in window and try again.');
+        }
+      } else if (youtubeUrl && YOUTUBE_COOKIES_FILE) {
+        try {
+          sessionCookieFile = path.resolve(YOUTUBE_COOKIES_FILE);
+          if (!hasYouTubeCookieEntries(fs.readFileSync(sessionCookieFile, 'utf8'))) {
+            throw new Error('Configured YouTube cookie file has no YouTube cookie entries.');
+          }
+          downloaderArgs.splice(0, 0, '--cookies', sessionCookieFile);
+        } catch (error) {
+          console.error('Could not load the YouTube session:', error.message);
+          cleanupFiles();
+          return failBeforeStream('The configured YouTube session file is missing or invalid. Check the Render Secret File and redeploy.');
         }
       }
       if (res.destroyed) return cleanupFiles();
@@ -743,6 +766,11 @@ function downloadHeaders({ filename, asciiName, mimeType }) {
 }
 
 function describeDownloadError(stderr) {
+  if (/sign in to confirm .*not a bot|confirm you(?:'|’)re not a bot/i.test(stderr)) {
+    return YOUTUBE_COOKIES_FILE
+      ? 'YouTube rejected the configured session. Export fresh cookies from a signed-in YouTube account and replace the Render Secret File.'
+      : 'YouTube is asking this server to verify it is not automated. The site owner must configure signed-in YouTube cookies for Render.';
+  }
   if (/this content isn't available to everyone|can't be seen by certain audiences/i.test(stderr)) {
     return 'Instagram still reports an audience restriction. Check that the account signed in through GetReel can view this Reel, then retry.';
   }

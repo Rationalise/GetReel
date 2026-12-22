@@ -29,6 +29,19 @@ In the Render Dashboard, open the service's **Environment** page and add a **Sec
 
 The exported file is an active login credential: never commit it, paste it into chat, or store it in the repository. Delete the local export after uploading it. Instagram may expire the session; export and upload a replacement if downloads stop authenticating. Requests to the public Render site will use this shared account, so add access controls and rate limits before enabling this for general visitors. See Render's [secret file documentation](https://render.com/docs/configure-environment-variables#secret-files).
 
+### Use a signed-in YouTube account on Render
+
+YouTube may challenge downloads from Render's server IP with “Sign in to confirm you're not a bot.” If that happens, sign in to YouTube in Chrome on your Windows computer, close Chrome, then export its cookies to a file outside the repository:
+
+```powershell
+$cookiePath = Join-Path $env:USERPROFILE 'Downloads\youtube-cookies.txt'
+.\bin\yt-dlp.exe --cookies-from-browser chrome --cookies $cookiePath --skip-download 'https://www.youtube.com/shorts/jyeHx8xhy2I'
+```
+
+In Render → **Environment**, add a separate Secret File named `youtube-cookies.txt` with the exported file contents. Add the environment variable `YOUTUBE_COOKIES_FILE` with value `/etc/secrets/youtube-cookies.txt`, save, and redeploy. Keep it separate from the Instagram Secret File. If yt-dlp cannot read Chrome's cookie database, use `edge` instead if that is where you signed in.
+
+YouTube cookies are active account credentials. Never commit or share the file; delete your local export after uploading it. Cookies can expire and need to be replaced. All visitors' YouTube downloads will use this shared account, so restrict access and add rate limits before making the service public. See Render's [secret file documentation](https://render.com/docs/configure-environment-variables#secret-files).
+
 The server streams the video directly to the browser and does not retain it. The page shows yt-dlp's live download percentage, speed, and ETA. Downloads use the video title as the filename and go to the browser's configured download location; to avoid a save-location prompt, set Downloads as the browser's default folder and turn off its “ask where to save” option. A website cannot override the browser's download-location preference. Fragmented video formats use up to eight concurrent fragment downloads. It accepts Instagram post/Reel URLs, Facebook Reel/video URLs (including `fb.watch` links), YouTube watch/Shorts/live/short URLs, and TikTok video/share URLs. Private Instagram posts are not supported; for public posts that require age verification, downloads work only when the signed-in account is allowed to view them. These platforms may change access behavior, and the downloader may need updates as a result.
 
 ## Before launch

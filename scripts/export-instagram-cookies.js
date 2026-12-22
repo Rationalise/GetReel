@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require('playwright');
-const { formatNetscapeCookies, hasInstagramSessionCookie } = require('../lib/instagram-cookies');
+const { formatNetscapeCookies, hasInstagramSessionCookie } = require('../lib/netscape-cookies');
 
 const repositoryRoot = path.resolve(__dirname, '..');
 const profilePath = path.join(repositoryRoot, 'data', 'instagram-browser');
