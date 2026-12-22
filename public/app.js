@@ -68,9 +68,7 @@ form.addEventListener('submit', (event) => {
   progressLabel.textContent = 'Getting the video ready…';
   progressPercent.textContent = '';
   progressDetail.textContent = 'The download will start as soon as the video is ready.';
-  progressTrack.removeAttribute('aria-valuenow');
-  progressFill.style.width = '';
-  progressFill.classList.add('indeterminate');
+  resetProgress();
   submitButton.disabled = true;
   submitButton.textContent = 'Preparing download…';
 
@@ -140,6 +138,15 @@ function showDownloadError(text) {
   progressFill.style.width = '0';
   progressTrack.removeAttribute('aria-valuenow');
   finishProgress();
+}
+
+function resetProgress() {
+  progressFill.classList.remove('indeterminate');
+  progressFill.style.width = '0';
+  progressTrack.removeAttribute('aria-valuenow');
+  void progressFill.offsetWidth;
+  progressFill.style.removeProperty('width');
+  progressFill.classList.add('indeterminate');
 }
 
 function finishProgress() {

@@ -185,7 +185,7 @@ const server = http.createServer(async (req, res) => {
         respondError(req, res, 422, message);
       };
       const downloaderArgs = [
-        '--no-playlist', '--no-warnings', '--newline', '--no-colors', '--js-runtimes', 'node', '--concurrent-fragments', '8', '--buffer-size', '16K',
+        '--no-playlist', '--no-warnings', '--newline', '--no-colors', '--js-runtimes', 'node', '--concurrent-fragments', '16', '--buffer-size', '1M',
         '--progress-template', 'download:REELGRAB_PROGRESS:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s',
         '--progress-delta', '0.5',
         '--print-to-file', 'before_dl:%(title)s.%(ext)s', titleFile,
@@ -300,10 +300,10 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed.' });
   const file = pathname === '/' ? 'index.html' : pathname === '/advertise' ? 'advertise.html' : pathname.slice(1);
-  if (!['index.html', 'styles.css', 'interaction.css', 'app.js', 'ads.js', 'advertise.html', 'advertise.css', 'booking.css', 'advertise.js', 'advertise-status.js', 'advertise-success.html', 'advertise-status.html', 'admin-ads.html', 'admin-ads.js'].includes(file)) return json(res, 404, { error: 'Not found.' });
+  if (!['index.html', 'styles.css', 'interaction.css', 'app.js', 'ads.js', 'favicon.svg', 'advertise.html', 'advertise.css', 'booking.css', 'advertise.js', 'advertise-status.js', 'advertise-success.html', 'advertise-status.html', 'admin-ads.html', 'admin-ads.js'].includes(file)) return json(res, 404, { error: 'Not found.' });
   fs.readFile(path.join(__dirname, 'public', file), (err, data) => {
     if (err) return json(res, 404, { error: 'Not found.' });
-    const type = file.endsWith('.css') ? 'text/css; charset=utf-8' : file.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/html; charset=utf-8';
+    const type = file.endsWith('.css') ? 'text/css; charset=utf-8' : file.endsWith('.js') ? 'text/javascript; charset=utf-8' : file.endsWith('.svg') ? 'image/svg+xml' : 'text/html; charset=utf-8';
     res.writeHead(200, { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'strict-origin-when-cross-origin' });
     res.end(data);
   });
