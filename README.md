@@ -42,6 +42,10 @@ In Render → **Environment**, add a separate Secret File named `youtube-cookies
 
 YouTube cookies are active account credentials. Never commit or share the file; delete your local export after uploading it. Cookies can expire and need to be replaced. All visitors' YouTube downloads will use this shared account, so restrict access and add rate limits before making the service public. See Render's [secret file documentation](https://render.com/docs/configure-environment-variables#secret-files).
 
+### Test all supported video sites
+
+The owner-only test page at `/admin/video-tests` runs the five current sample links sequentially, starts browser downloads for successful results, and displays a status and failure reason for each. It uses the existing `ADS_ADMIN_PASSWORD` for Basic Authentication; set a strong unique value in Render → **Environment** if it is not already configured. Open `https://YOUR_DOMAIN/admin/video-tests` from any device, enter the admin password when prompted, then choose **Test and download all 5**. Your browser may ask permission for multiple downloads.
+
 The server streams the video directly to the browser and does not retain it. The page shows yt-dlp's live download percentage, speed, and ETA. Downloads use the video title as the filename and go to the browser's configured download location; to avoid a save-location prompt, set Downloads as the browser's default folder and turn off its “ask where to save” option. A website cannot override the browser's download-location preference. Fragmented video formats use up to 16 concurrent fragment downloads with a larger transfer buffer for improved throughput; the platform or network may still limit speed. It accepts Instagram post/Reel URLs, Facebook Reel/video URLs (including `fb.watch` links), YouTube watch/Shorts/live/short URLs, and TikTok video/share URLs. Private Instagram posts are not supported; for public posts that require age verification, downloads work only when the signed-in account is allowed to view them. These platforms may change access behavior, and the downloader may need updates as a result.
 
 ## Before launch

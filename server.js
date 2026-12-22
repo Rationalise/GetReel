@@ -86,6 +86,7 @@ const server = http.createServer(async (req, res) => {
   if (pathname.startsWith('/admin') || pathname.startsWith('/api/admin/')) {
     if (!isAdminAuthorized(req)) return requireAdmin(res);
     if (req.method === 'GET' && pathname === '/admin/ads') return sendFile(res, path.join(__dirname, 'public', 'admin-ads.html'), 'text/html; charset=utf-8');
+    if (req.method === 'GET' && pathname === '/admin/video-tests') return sendFile(res, path.join(__dirname, 'public', 'video-tests.html'), 'text/html; charset=utf-8');
     if (req.method === 'GET' && pathname === '/api/admin/orders') {
       return json(res, 200, listAdOrders().map(({ advertiserToken, stripeSessionId, paymentIntentId, ...order }) => ({
         ...order,
@@ -295,7 +296,7 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed.' });
   const file = pathname === '/' ? 'index.html' : pathname === '/advertise' ? 'advertise.html' : pathname.slice(1);
-  if (!['index.html', 'styles.css', 'interaction.css', 'app.js', 'ads.js', 'favicon.svg', 'advertise.html', 'advertise.css', 'booking.css', 'advertise.js', 'advertise-status.js', 'advertise-success.html', 'advertise-status.html', 'admin-ads.html', 'admin-ads.js'].includes(file)) return json(res, 404, { error: 'Not found.' });
+  if (!['index.html', 'styles.css', 'interaction.css', 'app.js', 'ads.js', 'favicon.svg', 'advertise.html', 'advertise.css', 'booking.css', 'advertise.js', 'advertise-status.js', 'advertise-success.html', 'advertise-status.html', 'admin-ads.html', 'admin-ads.js', 'video-tests.js', 'video-tests.css'].includes(file)) return json(res, 404, { error: 'Not found.' });
   fs.readFile(path.join(__dirname, 'public', file), (err, data) => {
     if (err) return json(res, 404, { error: 'Not found.' });
     const type = file.endsWith('.css') ? 'text/css; charset=utf-8' : file.endsWith('.js') ? 'text/javascript; charset=utf-8' : file.endsWith('.svg') ? 'image/svg+xml' : 'text/html; charset=utf-8';
@@ -789,6 +790,15 @@ function describeDownloadError(stderr) {
   }
   if (/yt-dlp.*out of date|update yt-dlp/i.test(stderr)) {
     return 'The downloader needs an update. Please contact the site owner.';
+  }
+  const errorLine = stderr.split(/\r?\n/).filter((line) => /\bERROR:/i.test(line)).pop();
+  if (errorLine) {
+    const detail = errorLine.replace(/^.*?\bERROR:\s*/i, '')
+      .replace(/https?:\/\/\S+/gi, '[link]')
+      .replace(/\b(?:[A-Za-z]:\\|\/(?:etc|tmp|home)\/)[^\s]+/g, '[path]')
+      .replace(/\s+/g, ' ')
+      .slice(0, 240);
+    if (detail) return `The downloader reported: ${detail}`;
   }
   return 'We couldn’t get a video from that link. Check that the post is public, then try again.';
 }
