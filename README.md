@@ -63,7 +63,7 @@ The `/advertise` page supports a 7-day or 30-day booking, an HTTPS destination U
 
 Stripe Checkout is a separate Stripe-hosted page, not part of the ad preview. Once payments are configured, complete the booking form and select **Continue to secure payment** to open Checkout in the same tab. If the button says checkout is unavailable, configure the required environment variables below and turn off temporary test-booking mode.
 
-Set `ADS_MAINPAGE_ENABLED=false` in the server environment to hide the ad slot and stop serving live ads on the main page. The default is enabled. Private tokenized upload previews remain available for testing.
+Set `ADS_MAINPAGE_ENABLED=false` in the server environment to hide the ad slot and stop serving live ads on the main page. The default is enabled. This does not disable advertiser checkout; private tokenized upload previews remain available for testing.
 
 ### Supabase storage on Render
 
@@ -80,7 +80,7 @@ Supabase Free currently includes 1 GB of file storage and 5 GB of egress; free p
 
 For a temporary upload check without payment, set `ADS_ENABLE_TEST_BOOKINGS=true` in Render. This setting takes precedence over checkout while enabled, requires Supabase storage and the admin password, and is suitable only for testing. These test records are marked `upload_test`, cannot be approved or served as ads, and take no payment. After upload, the browser opens the homepage with a private preview token; the slot is labeled **PREVIEW · NOT LIVE**, is not clickable, and does not count impressions. Remove this variable after testing to restore regular checkout behavior.
 
-Stripe remains disabled until all of these are configured:
+Stripe Checkout remains disabled until all of these are configured. For payment-flow testing, use Stripe test-mode keys and webhook secret, set test prices, and keep `ADS_ENABLE_TEST_BOOKINGS` unset or false; that separate flag enables no-payment uploads and bypasses Stripe:
 
 - `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` (use test-mode values for initial setup)
 - `PUBLIC_BASE_URL` set to the site's public HTTPS origin

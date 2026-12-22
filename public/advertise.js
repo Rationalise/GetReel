@@ -94,7 +94,7 @@ async function loadBookingConfig() {
       return;
     }
     if (!config.checkoutEnabled) {
-      setStatus('Stripe Checkout is not enabled yet. The site owner must finish payment and booking setup before bookings can be submitted.');
+      setStatus('Stripe test checkout is not configured. Add test API keys, a webhook secret, campaign prices, the public URL, admin password, and persistent booking storage; keep no-payment test mode off.');
       button.disabled = true;
       button.textContent = 'Stripe checkout unavailable';
       return;
