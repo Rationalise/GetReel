@@ -1,4 +1,4 @@
-const slot = document.querySelector('#ad-slot');
+const slot = document.querySelector('#site-banner');
 if (slot) {
   const params = new URLSearchParams(location.search);
   const previewId = params.get('ad-preview-id');
@@ -16,7 +16,7 @@ if (slot) {
     .then(({ ad, preview }) => {
       if (!ad) return;
       const link = document.createElement(preview ? 'div' : 'a');
-      link.className = preview ? 'live-ad ad-preview-image' : 'live-ad';
+      link.className = preview ? 'site-banner-image site-banner-preview-image' : 'site-banner-image';
       if (!preview) {
         link.href = ad.clickUrl;
         link.target = '_blank';
@@ -27,8 +27,8 @@ if (slot) {
       image.src = ad.imageUrl;
       image.alt = preview ? 'Advertisement preview; this ad is not live' : 'Sponsored advertisement';
       if (preview) {
-        slot.classList.add('ad-preview');
-        slot.querySelector('.ad-label').textContent = 'PREVIEW · NOT LIVE';
+        slot.classList.add('site-banner-preview');
+        slot.querySelector('.site-banner-label').textContent = 'PREVIEW · NOT LIVE';
       } else {
         image.addEventListener('load', () => {
           fetch(`/ads/${encodeURIComponent(ad.id)}/impression`, { method: 'POST', keepalive: true }).catch(() => {});
@@ -40,8 +40,8 @@ if (slot) {
     })
     .catch(() => {
       if (!previewMode) return;
-      slot.classList.add('ad-preview-error');
-      const placeholder = slot.querySelector('.ad-placeholder');
+      slot.classList.add('site-banner-preview-error');
+      const placeholder = slot.querySelector('.site-banner-placeholder');
       if (placeholder) placeholder.textContent = 'Preview unavailable';
     });
 }
