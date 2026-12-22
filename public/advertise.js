@@ -3,7 +3,11 @@ const status = document.querySelector('#booking-status');
 const button = document.querySelector('#checkout-button');
 const creativeInput = form.querySelector('[name="creative"]');
 const preview = document.querySelector('#creative-preview');
+const homepagePreview = document.querySelector('#homepage-preview');
+const homepagePreviewFrame = document.querySelector('#homepage-preview-frame');
+const homepagePreviewError = document.querySelector('#homepage-preview-error');
 let previewUrl = '';
+let homepageMarkup;
 let testMode = false;
 
 document.querySelector('#year').textContent = new Date().getFullYear();
@@ -13,10 +17,28 @@ creativeInput.addEventListener('change', () => {
   const file = creativeInput.files?.[0];
   if (previewUrl) URL.revokeObjectURL(previewUrl);
   previewUrl = '';
-  if (!file) { preview.hidden = true; return; }
+  if (!file) {
+    preview.hidden = true;
+    homepagePreview.hidden = true;
+    homepagePreviewFrame.removeAttribute('srcdoc');
+    homepagePreviewFrame.style.removeProperty('height');
+    return;
+  }
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    creativeInput.value = '';
+    preview.hidden = true;
+    homepagePreview.hidden = true;
+    homepagePreviewFrame.removeAttribute('srcdoc');
+    homepagePreviewFrame.style.removeProperty('height');
+    setStatus('Choose a JPG, PNG, or WebP image.', true);
+    return;
+  }
   if (file.size > 8 * 1024 * 1024) {
     creativeInput.value = '';
     preview.hidden = true;
+    homepagePreview.hidden = true;
+    homepagePreviewFrame.removeAttribute('srcdoc');
+    homepagePreviewFrame.style.removeProperty('height');
     setStatus('That image is over 8 MB. Choose a smaller image.', true);
     return;
   }
@@ -24,6 +46,12 @@ creativeInput.addEventListener('change', () => {
   document.querySelector('#creative-image').src = previewUrl;
   document.querySelector('#creative-name').textContent = `${file.name} · ${(file.size / 1024 / 1024).toFixed(1)} MB`;
   preview.hidden = false;
+  renderHomepagePreview(previewUrl).catch((error) => {
+    homepagePreview.hidden = false;
+    homepagePreviewFrame.hidden = true;
+    homepagePreviewError.hidden = false;
+    homepagePreviewError.textContent = error.message || 'Could not generate the homepage preview.';
+  });
 });
 
 form.addEventListener('submit', async (event) => {
@@ -117,3 +145,48 @@ function setStatus(text, error = false) {
   status.textContent = text;
   status.classList.toggle('error', error);
 }
+
+async function renderHomepagePreview(imageUrl) {
+  if (!homepageMarkup) {
+    const response = await fetch('/');
+    if (!response.ok) throw new Error('Could not load the homepage for preview.');
+    homepageMarkup = await response.text();
+  }
+
+  const homepage = new DOMParser().parseFromString(homepageMarkup, 'text/html');
+  homepage.querySelectorAll('script').forEach((script) => script.remove());
+  const banner = homepage.querySelector('#site-banner');
+  if (!banner) throw new Error('The homepage banner is unavailable for preview.');
+
+  banner.classList.add('site-banner-preview');
+  banner.querySelector('.site-banner-label').textContent = 'PREVIEW · NOT LIVE';
+  banner.querySelector('.site-banner-placeholder')?.remove();
+  const image = homepage.createElement('img');
+  image.src = imageUrl;
+  image.alt = 'Your uploaded creative in the homepage ad placement';
+  const imageFrame = homepage.createElement('div');
+  imageFrame.className = 'site-banner-image site-banner-preview-image';
+  imageFrame.append(image);
+  banner.append(imageFrame);
+
+  homepagePreviewFrame.hidden = false;
+  homepagePreviewError.hidden = true;
+  homepagePreview.hidden = false;
+  homepagePreviewFrame.style.removeProperty('height');
+  homepagePreviewFrame.addEventListener('load', fitHomepagePreview, { once: true });
+  homepagePreviewFrame.srcdoc = `<!doctype html>\n${homepage.documentElement.outerHTML}`;
+}
+
+function fitHomepagePreview() {
+  const previewDocument = homepagePreviewFrame.contentDocument;
+  if (!previewDocument) return;
+  requestAnimationFrame(() => {
+    const fullHeight = Math.max(previewDocument.documentElement.scrollHeight, previewDocument.body.scrollHeight);
+    homepagePreviewFrame.style.height = `${fullHeight + 8}px`;
+  });
+}
+
+window.addEventListener('resize', fitHomepagePreview);
+window.addEventListener('pagehide', () => {
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+});

@@ -7,7 +7,7 @@
   <link rel="icon" type="image/svg+xml" href="/favicon-ad.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/advertise.css"><link rel="stylesheet" href="/booking.css">
+  <link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/advertise.css"><link rel="stylesheet" href="/booking.css"><link rel="stylesheet" href="/page-preview.css">
 </head>
 <body>
   <header class="topbar"><a class="brand" href="/" aria-label="GetReel home"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M8 5.5A2.5 2.5 0 0 0 5.5 8v16A2.5 2.5 0 0 0 8 26.5h16a2.5 2.5 0 0 0 2.5-2.5V8A2.5 2.5 0 0 0 24 5.5H8Z"/><path d="m13 11 8 5-8 5V11Z"/></svg></span><span>getreel<span class="brand-dot">.</span></span></a><a class="back-link" href="/">← Back to downloads</a></header>
@@ -38,6 +38,17 @@
         <p class="inquiry-status" id="booking-status" role="status" aria-live="polite">Prices and checkout are unavailable until booking is configured.</p>
         <p class="secure-note">Payment details are entered on Stripe’s secure checkout page. GetReel does not receive or store card numbers.</p>
       </form>
+    </section>
+    <section class="homepage-preview" id="homepage-preview" aria-labelledby="homepage-preview-title" hidden>
+      <div class="homepage-preview-heading">
+        <div><span class="section-kicker">HOMEPAGE PREVIEW</span><h2 id="homepage-preview-title">See your creative in context</h2><p>This private mockup shows how your image fits into the GetReel homepage. It is not a live ad.</p></div>
+        <span class="homepage-preview-badge">PREVIEW · NOT LIVE</span>
+      </div>
+      <div class="homepage-preview-window">
+        <div class="homepage-preview-toolbar" aria-hidden="true"><span></span><span></span><span>getreel.onrender.com</span></div>
+        <iframe class="homepage-preview-frame" id="homepage-preview-frame" title="GetReel homepage with your uploaded ad creative" sandbox="allow-same-origin" loading="lazy"></iframe>
+      </div>
+      <p class="homepage-preview-error" id="homepage-preview-error" role="status" hidden></p>
     </section>
   </main>
   <footer><a href="/">GetReel</a><span>Ads are reviewed before publication.</span><span>© <span id="year"></span> GetReel</span></footer>
