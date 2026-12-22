@@ -293,8 +293,23 @@ const server = http.createServer(async (req, res) => {
           logDownloaderFailure(videoUrl, code, errorText);
           failBeforeStream(code === 0 ? 'The platform did not return a video for that link.' : describeDownloadError(errorText));
         } else if (started && code !== 0) {
-          reportProgress(jobId, { state: 'error', message: 'The download stopped before it finished.' });
-          if (!res.writableEnded) res.destroy();
+          let terminalReported = false;
+          const reportTerminal = (state, message) => {
+            if (terminalReported) return;
+            terminalReported = true;
+            reportProgress(jobId, { state, percent: state === 'complete' ? 100 : undefined, message });
+          };
+          if (res.writableFinished) {
+            reportTerminal('complete', 'Download sent to your browser.');
+          } else if (res.writableEnded && !res.destroyed) {
+            res.once('finish', () => reportTerminal('complete', 'Download sent to your browser.'));
+            res.once('close', () => {
+              if (!res.writableFinished) reportTerminal('error', 'The download stopped before it finished.');
+            });
+          } else {
+            reportTerminal('error', 'The download stopped before it finished.');
+            if (!res.writableEnded) res.destroy();
+          }
         } else if (code === 0) {
           reportProgress(jobId, { state: 'complete', percent: 100, message: 'Download sent to your browser.' });
         }
