@@ -74,7 +74,7 @@ The app writes order JSON objects under `orders/` and creative files under `crea
 
 Supabase Free currently includes 1 GB of file storage and 5 GB of egress; free projects may pause after a week without activity. Check the [current quotas](https://supabase.com/pricing). Existing local/ephemeral files are not migrated automatically; save anything you need before switching.
 
-For a temporary upload check without payment, set `ADS_ENABLE_TEST_BOOKINGS=true` in Render. This setting takes precedence over checkout while enabled, requires Supabase storage and the admin password, and is suitable only for testing. These test records are marked `upload_test`, cannot be approved or served as ads, and take no payment. Remove this variable after testing to restore regular checkout behavior.
+For a temporary upload check without payment, set `ADS_ENABLE_TEST_BOOKINGS=true` in Render. This setting takes precedence over checkout while enabled, requires Supabase storage and the admin password, and is suitable only for testing. These test records are marked `upload_test`, cannot be approved or served as ads, and take no payment. After upload, the browser opens the homepage with a private preview token; the slot is labeled **PREVIEW · NOT LIVE**, is not clickable, and does not count impressions. Remove this variable after testing to restore regular checkout behavior.
 
 Stripe remains disabled until all of these are configured:
 

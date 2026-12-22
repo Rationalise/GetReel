@@ -54,7 +54,7 @@ form.addEventListener('submit', async (event) => {
     if (!response.ok) throw new Error(result.error || 'We couldn’t create the booking.');
     sessionStorage.setItem('reelgrab-ad-status', result.statusUrl);
     if (result.testMode) {
-      window.location.assign(result.statusUrl);
+      window.location.assign(result.previewUrl);
       return;
     }
     window.location.assign(result.checkoutUrl);

@@ -70,6 +70,8 @@ const server = http.createServer((req, res) => {
   (async () => {
   const requestUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   const pathname = requestUrl.pathname;
+  const adPreviewAssetMatch = pathname.match(/^\/ads\/preview\/([a-f\d-]{36})\/([A-Za-z\d_-]{43})\/creative$/i);
+  if (req.method === 'GET' && adPreviewAssetMatch) return serveTestCreativePreview(res, adPreviewAssetMatch[1], adPreviewAssetMatch[2]);
   const adAssetMatch = pathname.match(/^\/ads\/([a-f\d-]{36})\/creative$/i);
   if (req.method === 'GET' && adAssetMatch) return serveApprovedCreative(res, adAssetMatch[1]);
   const adMetricMatch = pathname.match(/^\/ads\/([a-f\d-]{36})\/(impression|click)$/i);
@@ -148,6 +150,14 @@ const server = http.createServer((req, res) => {
     if (!active.length) return json(res, 200, { ad: null });
     const order = active[Math.floor(Date.now() / 30000) % active.length];
     return json(res, 200, { ad: { id: order.id, imageUrl: `/ads/${order.id}/creative`, clickUrl: `/ads/${order.id}/click` } });
+  }
+  if (req.method === 'GET' && pathname === '/api/ads/preview') {
+    const id = requestUrl.searchParams.get('id') || '';
+    const token = requestUrl.searchParams.get('token') || '';
+    const order = await readAdOrder(id);
+    if (!order?.testUpload || !matchesAdvertiserToken(order, token)) return json(res, 404, { error: 'Ad preview not found.' });
+    const imageUrl = `/ads/preview/${id}/${encodeURIComponent(token)}/creative`;
+    return json(res, 200, { preview: true, ad: { id, imageUrl } });
   }
   if (req.method === 'GET' && pathname === '/api/progress') {
     const jobId = requestUrl.searchParams.get('id') || '';
@@ -437,7 +447,11 @@ async function handleCreateAdOrder(req, res) {
   }
 
   if (testOnly) {
-    return json(res, 201, { testMode: true, statusUrl: `/advertise/status?token=${encodeURIComponent(advertiserToken)}` });
+    return json(res, 201, {
+      testMode: true,
+      statusUrl: `/advertise/status?token=${encodeURIComponent(advertiserToken)}`,
+      previewUrl: `/?ad-preview-id=${id}&ad-preview-token=${encodeURIComponent(advertiserToken)}`
+    });
   }
 
   try {
@@ -660,12 +674,17 @@ function readAdOrder(id) {
 
 async function readAdOrderByToken(token) {
   if (!/^[A-Za-z\d_-]{43}$/.test(token)) return null;
-  const tokenBuffer = Buffer.from(token);
   for (const order of await listAdOrders()) {
-    const candidate = Buffer.from(order.advertiserToken || '');
-    if (candidate.length === tokenBuffer.length && crypto.timingSafeEqual(candidate, tokenBuffer)) return order;
+    if (matchesAdvertiserToken(order, token)) return order;
   }
   return null;
+}
+
+function matchesAdvertiserToken(order, token) {
+  if (typeof token !== 'string' || !/^[A-Za-z\d_-]{43}$/.test(token)) return false;
+  const supplied = Buffer.from(token);
+  const expected = Buffer.from(order.advertiserToken || '');
+  return expected.length === supplied.length && crypto.timingSafeEqual(expected, supplied);
 }
 
 async function listAdOrders() {
@@ -709,6 +728,20 @@ async function serveApprovedCreative(res, id) {
     'Content-Type': order.creativeMimeType,
     'Content-Length': data.length,
     'Cache-Control': 'public, max-age=300',
+    'X-Content-Type-Options': 'nosniff'
+  });
+  res.end(data);
+}
+
+async function serveTestCreativePreview(res, id, token) {
+  const order = await readAdOrder(id);
+  if (!order?.testUpload || !matchesAdvertiserToken(order, token)) return json(res, 404, { error: 'Ad preview not found.' });
+  const data = await adStorage.readCreative(id, order.creativeName);
+  if (!data) return json(res, 404, { error: 'Ad preview not found.' });
+  res.writeHead(200, {
+    'Content-Type': order.creativeMimeType,
+    'Content-Length': data.length,
+    'Cache-Control': 'private, no-store',
     'X-Content-Type-Options': 'nosniff'
   });
   res.end(data);

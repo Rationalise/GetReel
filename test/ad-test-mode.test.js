@@ -134,6 +134,21 @@ test('no-payment test bookings require admin auth and stay unpublished', async (
   const result = JSON.parse(uploadedBody);
   assert.equal(result.testMode, true);
   assert.equal(typeof result.checkoutUrl, 'undefined');
+  const homepagePreview = new URL(result.previewUrl, baseUrl);
+  assert.equal(homepagePreview.pathname, '/');
+  const previewParams = new URLSearchParams(homepagePreview.search);
+  const previewRequest = await fetch(`${baseUrl}/api/ads/preview?id=${encodeURIComponent(previewParams.get('ad-preview-id'))}&token=${encodeURIComponent(previewParams.get('ad-preview-token'))}`);
+  const previewData = await previewRequest.json();
+  assert.equal(previewRequest.status, 200);
+  assert.equal(previewData.preview, true);
+  const previewImage = await fetch(`${baseUrl}${previewData.ad.imageUrl}`);
+  assert.equal(previewImage.status, 200);
+  assert.equal(previewImage.headers.get('cache-control'), 'private, no-store');
+  assert.deepEqual(Buffer.from(await previewImage.arrayBuffer()), image);
+  const invalidPreview = await fetch(`${baseUrl}/api/ads/preview?id=${encodeURIComponent(previewParams.get('ad-preview-id'))}&token=${'a'.repeat(43)}`);
+  assert.equal(invalidPreview.status, 404);
+  const publicAd = await fetch(`${baseUrl}/api/ads/current`);
+  assert.deepEqual((await publicAd.json()).ad, null);
 
   const token = new URL(result.statusUrl, baseUrl).searchParams.get('token');
   const statusResponse = await fetch(`${baseUrl}/api/ad-orders/${encodeURIComponent(token)}`);
