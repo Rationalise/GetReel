@@ -2,8 +2,10 @@ const form = document.querySelector('#booking-form');
 const status = document.querySelector('#booking-status');
 const button = document.querySelector('#checkout-button');
 const creativeInput = form.querySelector('[name="creative"]');
-const preview = document.querySelector('#creative-preview');
 const homepagePreview = document.querySelector('#homepage-preview');
+const homepagePreviewEmpty = document.querySelector('#homepage-preview-empty');
+const homepagePreviewBadge = document.querySelector('#homepage-preview-badge');
+const homepagePreviewViewport = document.querySelector('#homepage-preview-viewport');
 const homepagePreviewFrame = document.querySelector('#homepage-preview-frame');
 const homepagePreviewError = document.querySelector('#homepage-preview-error');
 let previewUrl = '';
@@ -18,38 +20,28 @@ creativeInput.addEventListener('change', () => {
   if (previewUrl) URL.revokeObjectURL(previewUrl);
   previewUrl = '';
   if (!file) {
-    preview.hidden = true;
-    homepagePreview.hidden = true;
-    homepagePreviewFrame.removeAttribute('srcdoc');
-    homepagePreviewFrame.style.removeProperty('height');
+    resetHomepagePreview();
     return;
   }
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
     creativeInput.value = '';
-    preview.hidden = true;
-    homepagePreview.hidden = true;
-    homepagePreviewFrame.removeAttribute('srcdoc');
-    homepagePreviewFrame.style.removeProperty('height');
+    resetHomepagePreview();
     setStatus('Choose a JPG, PNG, or WebP image.', true);
     return;
   }
   if (file.size > 8 * 1024 * 1024) {
     creativeInput.value = '';
-    preview.hidden = true;
-    homepagePreview.hidden = true;
-    homepagePreviewFrame.removeAttribute('srcdoc');
-    homepagePreviewFrame.style.removeProperty('height');
+    resetHomepagePreview();
     setStatus('That image is over 8 MB. Choose a smaller image.', true);
     return;
   }
+  resetHomepagePreview();
   previewUrl = URL.createObjectURL(file);
-  document.querySelector('#creative-image').src = previewUrl;
-  document.querySelector('#creative-name').textContent = `${file.name} · ${(file.size / 1024 / 1024).toFixed(1)} MB`;
-  preview.hidden = false;
   renderHomepagePreview(previewUrl).catch((error) => {
-    homepagePreview.hidden = false;
+    homepagePreviewEmpty.hidden = true;
     homepagePreviewFrame.hidden = true;
     homepagePreviewError.hidden = false;
+    homepagePreviewBadge.textContent = 'PREVIEW UNAVAILABLE';
     homepagePreviewError.textContent = error.message || 'Could not generate the homepage preview.';
     revealHomepagePreview();
   });
@@ -170,16 +162,30 @@ async function renderHomepagePreview(imageUrl) {
   imageFrame.append(image);
   banner.append(imageFrame);
 
+  homepagePreviewEmpty.hidden = true;
+  homepagePreviewBadge.textContent = 'PREVIEW · NOT LIVE';
   homepagePreviewFrame.hidden = false;
   homepagePreviewError.hidden = true;
-  homepagePreview.hidden = false;
   homepagePreviewFrame.style.removeProperty('height');
-  homepagePreviewFrame.addEventListener('load', fitHomepagePreview, { once: true });
+  homepagePreviewViewport.style.removeProperty('height');
+  homepagePreviewFrame.addEventListener('load', () => fitHomepagePreview(true), { once: true });
   homepagePreviewFrame.srcdoc = `<!doctype html>\n${homepage.documentElement.outerHTML}`;
-  revealHomepagePreview();
+}
+
+function resetHomepagePreview() {
+  homepagePreviewEmpty.hidden = false;
+  homepagePreviewBadge.textContent = 'SELECT AN IMAGE';
+  homepagePreviewError.hidden = true;
+  homepagePreviewFrame.hidden = true;
+  homepagePreviewFrame.removeAttribute('srcdoc');
+  homepagePreviewFrame.style.removeProperty('height');
+  homepagePreviewFrame.style.removeProperty('width');
+  homepagePreviewFrame.style.removeProperty('transform');
+  homepagePreviewViewport.style.removeProperty('height');
 }
 
 function revealHomepagePreview() {
+  if (window.matchMedia('(min-width: 761px)').matches) return;
   requestAnimationFrame(() => {
     const top = homepagePreview.getBoundingClientRect().top + window.scrollY;
     window.scrollTo({
@@ -189,16 +195,25 @@ function revealHomepagePreview() {
   });
 }
 
-function fitHomepagePreview() {
+function fitHomepagePreview(reveal = false) {
+  if (homepagePreviewFrame.hidden) return;
   const previewDocument = homepagePreviewFrame.contentDocument;
   if (!previewDocument) return;
+  const viewportWidth = homepagePreviewViewport.clientWidth;
+  const frameWidth = window.innerWidth > 760 ? 970 : viewportWidth;
+  const scale = Math.min(1, viewportWidth / frameWidth);
+  homepagePreviewFrame.style.width = `${frameWidth}px`;
+  homepagePreviewFrame.style.transform = `scale(${scale})`;
+  homepagePreviewFrame.style.transformOrigin = 'top left';
   requestAnimationFrame(() => {
     const fullHeight = Math.max(previewDocument.documentElement.scrollHeight, previewDocument.body.scrollHeight);
     homepagePreviewFrame.style.height = `${fullHeight + 8}px`;
+    homepagePreviewViewport.style.height = `${(fullHeight + 8) * scale}px`;
+    if (reveal) revealHomepagePreview();
   });
 }
 
-window.addEventListener('resize', fitHomepagePreview);
+window.addEventListener('resize', () => fitHomepagePreview());
 window.addEventListener('pagehide', () => {
   if (previewUrl) URL.revokeObjectURL(previewUrl);
 });

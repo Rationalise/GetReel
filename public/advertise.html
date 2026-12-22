@@ -14,13 +14,6 @@
   <main class="advertise-main">
     <section class="advertise-hero"><span class="eyebrow"><span></span> GETREEL AD BOOKINGS</span><h1>Your brand,<br><em>in the right frame.</em></h1><p>Book the top ad placement. Upload your image, review the full price, and pay securely. Every ad is reviewed before it runs.</p></section>
     <section class="booking-grid">
-      <div class="booking-info">
-        <span class="section-kicker">ONE RESPONSIVE PLACEMENT</span><h2>Clear terms.<br>Clear status.</h2>
-        <div class="mock-ad"><span>ADVERTISEMENT</span><b>Your brand could be here</b></div>
-        <p class="slot-description">A labeled image placement at the top of the downloader, shown on desktop and mobile. The slot rotates among active ads in 30-second intervals. Your 7- or 30-day term starts after approval; impressions are not guaranteed. Reported views are image loads, not unique people or verified viewability.</p>
-        <div class="booking-steps"><p><span>1</span>Choose a campaign length and upload a JPG, PNG, or WebP.</p><p><span>2</span>See the price and pay through Stripe Checkout.</p><p><span>3</span>We review the ad. Follow its payment and review status on your private status page.</p></div>
-        <p class="policy-note">No impression guarantee is offered yet. Ads must follow applicable law, platform rules, and our content policy. Ads will remain separate from download controls.</p>
-      </div>
       <form class="inquiry-card booking-card" id="booking-form">
         <span class="section-kicker">BOOK A PLACEMENT</span><h2>Campaign details</h2>
         <label>Company<input name="company" required maxlength="120" autocomplete="organization" placeholder="Your company"></label>
@@ -32,23 +25,34 @@
           <label class="campaign-option"><input type="radio" name="package" value="30day" required><span><b>30 days</b><small id="price-30day">Price shown at checkout</small></span></label>
         </fieldset>
         <label class="upload-label">Ad image <span>JPG, PNG, WebP · up to 8 MB</span><input name="creative" type="file" accept="image/jpeg,image/png,image/webp" required></label>
-        <div class="creative-preview" id="creative-preview" hidden><img id="creative-image" alt="Ad creative preview"><span id="creative-name"></span></div>
         <label class="rights-check"><input name="rights" type="checkbox" required><span>I have the rights to use this ad creative and the advertised destination.</span></label>
         <button class="inquiry-submit" id="checkout-button" type="submit" disabled>Loading booking options… <span aria-hidden="true">↗</span></button>
         <p class="inquiry-status" id="booking-status" role="status" aria-live="polite">Prices and checkout are unavailable until booking is configured.</p>
         <p class="secure-note">Payment details are entered on Stripe’s secure checkout page. GetReel does not receive or store card numbers.</p>
       </form>
-    </section>
-    <section class="homepage-preview" id="homepage-preview" aria-labelledby="homepage-preview-title" hidden>
-      <div class="homepage-preview-heading">
-        <div><span class="section-kicker">HOMEPAGE PREVIEW</span><h2 id="homepage-preview-title">See your creative in context</h2><p>This private mockup shows how your image fits into the GetReel homepage. It is not a live ad.</p></div>
-        <span class="homepage-preview-badge">PREVIEW · NOT LIVE</span>
+      <section class="homepage-preview" id="homepage-preview" aria-labelledby="homepage-preview-title">
+        <div class="homepage-preview-heading">
+          <div><span class="section-kicker">HOMEPAGE PREVIEW</span><h2 id="homepage-preview-title">See your creative in context</h2><p>This private mockup shows how your image fits into the GetReel homepage. It is not a live ad.</p></div>
+          <span class="homepage-preview-badge" id="homepage-preview-badge">SELECT AN IMAGE</span>
+        </div>
+        <div class="homepage-preview-window">
+          <div class="homepage-preview-toolbar" aria-hidden="true"><span></span><span></span><span>getreel.onrender.com</span></div>
+          <div class="homepage-preview-empty" id="homepage-preview-empty">
+            <div class="homepage-preview-empty-banner"><span>ADVERTISEMENT</span><strong>Your ad appears here</strong></div>
+            <p>Select an image to preview the full homepage.</p>
+          </div>
+          <div class="homepage-preview-viewport" id="homepage-preview-viewport">
+            <iframe class="homepage-preview-frame" id="homepage-preview-frame" title="GetReel homepage with your uploaded ad creative" sandbox="allow-same-origin" loading="lazy" hidden></iframe>
+          </div>
+        </div>
+        <p class="homepage-preview-error" id="homepage-preview-error" role="status" hidden></p>
+      </section>
+      <div class="booking-info">
+        <span class="section-kicker">ONE RESPONSIVE PLACEMENT</span><h2>Clear terms.<br>Clear status.</h2>
+        <p class="slot-description">A labeled image placement at the top of the downloader, shown on desktop and mobile. The slot rotates among active ads in 30-second intervals. Your 7- or 30-day term starts after approval; impressions are not guaranteed. Reported views are image loads, not unique people or verified viewability.</p>
+        <div class="booking-steps"><p><span>1</span>Choose a campaign length and upload a JPG, PNG, or WebP.</p><p><span>2</span>See the price and pay through Stripe Checkout.</p><p><span>3</span>We review the ad. Follow its payment and review status on your private status page.</p></div>
+        <p class="policy-note">No impression guarantee is offered yet. Ads must follow applicable law, platform rules, and our content policy. Ads will remain separate from download controls.</p>
       </div>
-      <div class="homepage-preview-window">
-        <div class="homepage-preview-toolbar" aria-hidden="true"><span></span><span></span><span>getreel.onrender.com</span></div>
-        <iframe class="homepage-preview-frame" id="homepage-preview-frame" title="GetReel homepage with your uploaded ad creative" sandbox="allow-same-origin" loading="lazy"></iframe>
-      </div>
-      <p class="homepage-preview-error" id="homepage-preview-error" role="status" hidden></p>
     </section>
   </main>
   <footer><a href="/">GetReel</a><span>Ads are reviewed before publication.</span><span>© <span id="year"></span> GetReel</span></footer>
