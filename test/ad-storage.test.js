@@ -78,3 +78,13 @@ test('partial Supabase configuration is rejected instead of silently using local
     bucket: 'ad-creatives'
   }), /SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, and SUPABASE_STORAGE_BUCKET/);
 });
+
+test('Supabase listing failures retain the provider message for Render logs', async () => {
+  const storage = createAdStorage({
+    supabaseUrl: 'https://project.supabase.co',
+    serviceRoleKey: 'server-only-key',
+    bucket: 'ad-creatives',
+    fetchImpl: async () => Response.json({ message: 'Bucket not found' }, { status: 404 })
+  });
+  await assert.rejects(storage.listAdOrders(), /HTTP 404\): Bucket not found/);
+});
