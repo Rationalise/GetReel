@@ -3,9 +3,10 @@ load();
 
 async function load() {
   try {
-    const response = await fetch('/admin/api/orders');
-    if (!response.ok) throw new Error('Could not load bookings.');
+    const response = await fetch('/admin/api/orders', { credentials: 'same-origin' });
+    if (response.status === 401) throw new Error('Admin authentication failed (401). Reload the page and sign in again.');
     const orders = await response.json();
+    if (!response.ok) throw new Error(orders.error || `Could not load bookings (HTTP ${response.status}).`);
     if (!orders.length) { list.textContent = 'No bookings yet.'; return; }
     list.replaceChildren(...orders.map(render));
   } catch (error) {

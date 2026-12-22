@@ -97,11 +97,16 @@ const server = http.createServer((req, res) => {
     if (!isAdminAuthorized(req)) return requireAdmin(res);
     if (req.method === 'GET' && pathname === '/admin/ads') return sendFile(res, path.join(__dirname, 'public', 'admin-ads.html'), 'text/html; charset=utf-8');
     if (req.method === 'GET' && (pathname === '/api/admin/orders' || pathname === '/admin/api/orders')) {
-      const orders = await listAdOrders();
-      return json(res, 200, orders.map(({ advertiserToken, stripeSessionId, paymentIntentId, ...order }) => ({
-        ...order,
-        ctrPercent: order.impressions ? Number((((order.clicks || 0) / order.impressions) * 100).toFixed(2)) : 0
-      })));
+      try {
+        const orders = await listAdOrders();
+        return json(res, 200, orders.map(({ advertiserToken, stripeSessionId, paymentIntentId, ...order }) => ({
+          ...order,
+          ctrPercent: order.impressions ? Number((((order.clicks || 0) / order.impressions) * 100).toFixed(2)) : 0
+        })));
+      } catch (error) {
+        console.error('Could not load ad bookings:', error);
+        return json(res, 503, { error: 'Ad storage could not load bookings. Verify the storage settings and check the Render logs.' });
+      }
     }
     if (req.method === 'GET' && pathname === '/admin/video-test') {
       res.writeHead(302, { Location: '/admin/video-tests', 'Cache-Control': 'no-store' });
