@@ -24,25 +24,22 @@
           <label class="campaign-option"><input type="radio" name="package" value="7day" required><span><b>7 days</b><small id="price-7day">Price shown at checkout</small></span></label>
           <label class="campaign-option"><input type="radio" name="package" value="30day" required><span><b>30 days</b><small id="price-30day">Price shown at checkout</small></span></label>
         </fieldset>
-        <label class="upload-label">Ad image <span>JPG, PNG, WebP · up to 8 MB</span><input name="creative" type="file" accept="image/jpeg,image/png,image/webp" required></label>
+        <label class="upload-label">Ad image <span>JPG, PNG, WebP · up to 8 MB<br>Recommended desktop size: 970 × 90 px. Mobile slot scales to screen width and is 64 px tall.</span><input name="creative" type="file" accept="image/jpeg,image/png,image/webp" required></label>
         <label class="rights-check"><input name="rights" type="checkbox" required><span>I have the rights to use this ad creative and the advertised destination.</span></label>
         <button class="inquiry-submit" id="checkout-button" type="submit" disabled>Loading booking options… <span aria-hidden="true">↗</span></button>
-        <p class="inquiry-status" id="booking-status" role="status" aria-live="polite">Prices and checkout are unavailable until booking is configured.</p>
-        <p class="secure-note">Payment details are entered on Stripe’s secure checkout page. GetReel does not receive or store card numbers.</p>
+        <p class="inquiry-status" id="booking-status" role="status" aria-live="polite">Stripe Checkout opens after you complete the form and submit a booking, once payments are enabled.</p>
+        <p class="secure-note">When enabled, Continue to secure payment opens Stripe Checkout in this tab. GetReel does not receive or store card numbers.</p>
       </form>
       <section class="homepage-preview" id="homepage-preview" aria-labelledby="homepage-preview-title">
         <div class="homepage-preview-heading">
-          <div><span class="section-kicker">HOMEPAGE PREVIEW</span><h2 id="homepage-preview-title">See your creative in context</h2><p>This private mockup shows how your image fits into the GetReel homepage. It is not a live ad.</p></div>
-          <span class="homepage-preview-badge" id="homepage-preview-badge">SELECT AN IMAGE</span>
+          <div><span class="section-kicker">HOMEPAGE PREVIEW</span><h2 id="homepage-preview-title">See your creative in context</h2><p>The homepage and its ad placeholder appear here before upload. Select an image to preview it in the slot. This is not a live ad.</p></div>
+          <span class="homepage-preview-badge" id="homepage-preview-badge">AD PLACEHOLDER</span>
         </div>
         <div class="homepage-preview-window">
           <div class="homepage-preview-toolbar" aria-hidden="true"><span></span><span></span><span>getreel.onrender.com</span></div>
-          <div class="homepage-preview-empty" id="homepage-preview-empty">
-            <div class="homepage-preview-empty-banner"><span>ADVERTISEMENT</span><strong>Your ad appears here</strong></div>
-            <p>Select an image to preview the full homepage.</p>
-          </div>
+          <div class="homepage-preview-empty" id="homepage-preview-empty"><p>Loading homepage preview…</p></div>
           <div class="homepage-preview-viewport" id="homepage-preview-viewport">
-            <iframe class="homepage-preview-frame" id="homepage-preview-frame" title="GetReel homepage with your uploaded ad creative" sandbox="allow-same-origin" loading="lazy" hidden></iframe>
+            <iframe class="homepage-preview-frame" id="homepage-preview-frame" title="GetReel homepage preview" sandbox="allow-same-origin" hidden></iframe>
           </div>
         </div>
         <p class="homepage-preview-error" id="homepage-preview-error" role="status" hidden></p>

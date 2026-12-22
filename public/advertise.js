@@ -9,10 +9,13 @@ const homepagePreviewViewport = document.querySelector('#homepage-preview-viewpo
 const homepagePreviewFrame = document.querySelector('#homepage-preview-frame');
 const homepagePreviewError = document.querySelector('#homepage-preview-error');
 let previewUrl = '';
-let homepageMarkup;
+let homepageMarkupPromise;
+let previewRevision = 0;
+let previewTheme = getHomepageTheme();
 let testMode = false;
 
 document.querySelector('#year').textContent = new Date().getFullYear();
+renderHomepagePreview().catch(showPreviewError);
 loadBookingConfig();
 
 creativeInput.addEventListener('change', () => {
@@ -35,16 +38,8 @@ creativeInput.addEventListener('change', () => {
     setStatus('That image is over 8 MB. Choose a smaller image.', true);
     return;
   }
-  resetHomepagePreview();
   previewUrl = URL.createObjectURL(file);
-  renderHomepagePreview(previewUrl).catch((error) => {
-    homepagePreviewEmpty.hidden = true;
-    homepagePreviewFrame.hidden = true;
-    homepagePreviewError.hidden = false;
-    homepagePreviewBadge.textContent = 'PREVIEW UNAVAILABLE';
-    homepagePreviewError.textContent = error.message || 'Could not generate the homepage preview.';
-    revealHomepagePreview();
-  });
+  renderHomepagePreview(previewUrl, true).catch((error) => showPreviewError(error, true));
 });
 
 form.addEventListener('submit', async (event) => {
@@ -99,9 +94,9 @@ async function loadBookingConfig() {
       return;
     }
     if (!config.checkoutEnabled) {
-      setStatus('Online booking is not open yet. Contact us for current rates and availability.');
+      setStatus('Stripe Checkout is not enabled yet. The site owner must finish payment and booking setup before bookings can be submitted.');
       button.disabled = true;
-      button.textContent = 'Bookings opening soon';
+      button.textContent = 'Stripe checkout unavailable';
       return;
     }
     for (const [plan, label] of [['7day', '#price-7day'], ['30day', '#price-30day']]) {
@@ -139,49 +134,99 @@ function setStatus(text, error = false) {
   status.classList.toggle('error', error);
 }
 
-async function renderHomepagePreview(imageUrl) {
-  if (!homepageMarkup) {
-    const response = await fetch('/');
-    if (!response.ok) throw new Error('Could not load the homepage for preview.');
-    homepageMarkup = await response.text();
-  }
+async function renderHomepagePreview(imageUrl = '', reveal = false) {
+  const revision = ++previewRevision;
+  const homepageMarkup = await loadHomepageMarkup();
+  if (revision !== previewRevision) return;
 
   const homepage = new DOMParser().parseFromString(homepageMarkup, 'text/html');
   homepage.querySelectorAll('script').forEach((script) => script.remove());
   const banner = homepage.querySelector('#site-banner');
   if (!banner) throw new Error('The homepage banner is unavailable for preview.');
 
-  banner.classList.add('site-banner-preview');
-  banner.querySelector('.site-banner-label').textContent = 'PREVIEW · NOT LIVE';
-  banner.querySelector('.site-banner-placeholder')?.remove();
-  const image = homepage.createElement('img');
-  image.src = imageUrl;
-  image.alt = 'Your uploaded creative in the homepage ad placement';
-  const imageFrame = homepage.createElement('div');
-  imageFrame.className = 'site-banner-image site-banner-preview-image';
-  imageFrame.append(image);
-  banner.append(imageFrame);
+  if (imageUrl) {
+    banner.classList.add('site-banner-preview');
+    banner.querySelector('.site-banner-label').textContent = 'PREVIEW · NOT LIVE';
+    banner.querySelector('.site-banner-placeholder')?.remove();
+    const image = homepage.createElement('img');
+    image.src = imageUrl;
+    image.alt = 'Your uploaded creative in the homepage ad placement';
+    const imageFrame = homepage.createElement('div');
+    imageFrame.className = 'site-banner-image site-banner-preview-image';
+    imageFrame.append(image);
+    banner.append(imageFrame);
+  }
 
   homepagePreviewEmpty.hidden = true;
-  homepagePreviewBadge.textContent = 'PREVIEW · NOT LIVE';
+  homepagePreviewBadge.textContent = imageUrl ? 'PREVIEW · NOT LIVE' : 'AD PLACEHOLDER';
   homepagePreviewFrame.hidden = false;
   homepagePreviewError.hidden = true;
   homepagePreviewFrame.style.removeProperty('height');
   homepagePreviewViewport.style.removeProperty('height');
-  homepagePreviewFrame.addEventListener('load', () => fitHomepagePreview(true), { once: true });
+  homepagePreviewFrame.addEventListener('load', () => {
+    if (revision !== previewRevision) return;
+    const previewDocument = homepagePreviewFrame.contentDocument;
+    if (!previewDocument) return;
+    applyPreviewTheme(previewDocument, previewTheme);
+    const themeButton = previewDocument.querySelector('#theme-toggle');
+    themeButton?.addEventListener('click', (event) => {
+      event.preventDefault();
+      previewTheme = previewTheme === 'dark' ? 'light' : 'dark';
+      applyPreviewTheme(previewDocument, previewTheme);
+    });
+    previewDocument.querySelectorAll('form').forEach((previewForm) => {
+      previewForm.addEventListener('submit', (event) => event.preventDefault());
+    });
+    fitHomepagePreview(reveal);
+  }, { once: true });
   homepagePreviewFrame.srcdoc = `<!doctype html>\n${homepage.documentElement.outerHTML}`;
 }
 
 function resetHomepagePreview() {
-  homepagePreviewEmpty.hidden = false;
-  homepagePreviewBadge.textContent = 'SELECT AN IMAGE';
-  homepagePreviewError.hidden = true;
+  renderHomepagePreview().catch(showPreviewError);
+}
+
+function showPreviewError(error, reveal = false) {
+  homepagePreviewEmpty.hidden = true;
   homepagePreviewFrame.hidden = true;
-  homepagePreviewFrame.removeAttribute('srcdoc');
-  homepagePreviewFrame.style.removeProperty('height');
-  homepagePreviewFrame.style.removeProperty('width');
-  homepagePreviewFrame.style.removeProperty('transform');
-  homepagePreviewViewport.style.removeProperty('height');
+  homepagePreviewError.hidden = false;
+  homepagePreviewBadge.textContent = 'PREVIEW UNAVAILABLE';
+  homepagePreviewError.textContent = error.message || 'Could not generate the homepage preview.';
+  if (reveal) revealHomepagePreview();
+}
+
+function loadHomepageMarkup() {
+  if (!homepageMarkupPromise) {
+    homepageMarkupPromise = fetch('/').then((response) => {
+      if (!response.ok) throw new Error('Could not load the homepage for preview.');
+      return response.text();
+    });
+  }
+  return homepageMarkupPromise;
+}
+
+function getHomepageTheme() {
+  try {
+    const savedTheme = window.localStorage.getItem('getreel-theme');
+    if (savedTheme === 'dark' || savedTheme === 'light') return savedTheme;
+  } catch (error) {
+    console.error('Could not read the saved theme preference:', error);
+  }
+  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+function applyPreviewTheme(previewDocument, theme) {
+  const isDark = theme === 'dark';
+  previewDocument.documentElement.dataset.theme = isDark ? 'dark' : 'light';
+  const themeButton = previewDocument.querySelector('#theme-toggle');
+  themeButton?.setAttribute('aria-pressed', String(isDark));
+  themeButton?.setAttribute('aria-label', `Switch to ${isDark ? 'light' : 'dark'} mode`);
+  const themeIcon = previewDocument.querySelector('#theme-icon');
+  if (themeIcon) themeIcon.textContent = isDark ? '☀' : '☾';
+  const themeLabel = previewDocument.querySelector('#theme-label');
+  if (themeLabel) themeLabel.textContent = isDark ? 'Light mode' : 'Dark mode';
+  const themeColor = previewDocument.querySelector('meta[name="theme-color"]');
+  if (themeColor) themeColor.content = isDark ? '#171627' : '#f7f6f2';
 }
 
 function revealHomepagePreview() {
