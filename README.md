@@ -61,6 +61,19 @@ This project is not affiliated with Instagram or Meta.
 
 The `/advertise` page supports a 7-day or 30-day booking, an HTTPS destination URL, and one JPG/PNG/WebP image (up to 8 MB). The image is signature-checked and kept outside the public directory until the booking is paid and approved. Stripe Checkout takes payment; signed webhooks record payment state. Advertisers receive a private status link showing payment, review, campaign dates, image-load impressions, tracked clicks, and CTR. Reported views count image loads, not unique people or independently verified viewability. The ad is not published until an admin approves it at `/admin/ads`; rejecting a paid creative creates a Stripe refund. Approved ads rotate in the labeled top slot. The campaign clock starts on approval, and the listed booking term is the time in the rotation, not an impression guarantee.
 
+### Supabase storage on Render
+
+The app stores booking records and creative files in the local filesystem by default (`data/ad-orders`). Render's filesystem is ephemeral, so configure Supabase Storage to retain both across deploys and restarts:
+
+1. Create a **private** Supabase Storage bucket, for example `ad-creatives`.
+2. In Render → **Environment**, set `SUPABASE_URL` to the Supabase Project URL, `SUPABASE_SERVICE_ROLE_KEY` to a server-side service-role/secret key, and `SUPABASE_STORAGE_BUCKET` to the exact bucket name.
+3. Keep the service-role key only in Render's environment; never put it in browser code or commit it. Deploy the app after setting all three variables.
+4. Open `/admin/ads` and use **View uploaded creative** to review uploads. The private bucket keeps creatives behind the server's admin check; active ads are served through the app.
+
+The app writes order JSON objects under `orders/` and creative files under `creatives/` in that bucket; no database table or public bucket access is required. All three Supabase settings must be present together. On Render, checkout stays disabled until Supabase storage is configured, preventing paid bookings from being saved only to the ephemeral filesystem. Local development continues to use `AD_ORDER_DIR` unless all Supabase settings are configured.
+
+Supabase Free currently includes 1 GB of file storage and 5 GB of egress; free projects may pause after a week without activity. Check the [current quotas](https://supabase.com/pricing). Existing local/ephemeral files are not migrated automatically; save anything you need before switching.
+
 Stripe remains disabled until all of these are configured:
 
 - `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` (use test-mode values for initial setup)
@@ -73,4 +86,4 @@ Copy `.env.example` to `.env`, replace the placeholders, and restart the server.
 
 Configure Stripe to send `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`, and `refund.updated` to `https://YOUR_DOMAIN/api/stripe/webhook`. Set `STRIPE_WEBHOOK_SECRET` to that endpoint's signing secret. Use Stripe test-mode credentials and test prices before accepting live payments. Never commit secret keys.
 
-The current order store is a local JSON/file prototype. Before public launch, move order records to a transactional database and creatives to private object storage, add retention/deletion controls, email status notifications, rate limits, and operational monitoring. Image-load counts are basic server-side counters, not viewability or third-party-audited ad metrics.
+The current order store uses JSON files in local development and private Supabase Storage objects when configured. Before public launch, add retention/deletion controls, email status notifications, rate limits, and operational monitoring. Image-load counts are basic server-side counters, not viewability or third-party-audited ad metrics.

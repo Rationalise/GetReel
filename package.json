@@ -5,7 +5,8 @@
   "description": "A video link downloader website",
   "scripts": {
     "postinstall": "node scripts/install-ytdlp.js",
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node --test"
   },
   "dependencies": {
     "playwright": "^1.66.1"

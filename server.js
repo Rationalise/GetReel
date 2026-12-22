@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require('playwright');
+const { createAdStorage } = require('./lib/ad-storage');
 const { formatNetscapeCookies, hasInstagramSessionCookie, hasYouTubeCookieEntries } = require('./lib/netscape-cookies');
 
 loadLocalEnv();
@@ -14,7 +15,13 @@ const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || (process.env.PORT ? '0.0.0.0' : '127.0.0.1');
 const MAX_BODY = 8 * 1024;
 const AD_UPLOAD_LIMIT = 8 * 1024 * 1024;
-const AD_ORDER_DIR = path.join(__dirname, 'data', 'ad-orders');
+const AD_ORDER_DIR = path.resolve(process.env.AD_ORDER_DIR || path.join(__dirname, 'data', 'ad-orders'));
+const adStorage = createAdStorage({
+  directory: AD_ORDER_DIR,
+  supabaseUrl: process.env.SUPABASE_URL,
+  serviceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY,
+  bucket: process.env.SUPABASE_STORAGE_BUCKET
+});
 const INSTAGRAM_BROWSER_PROFILE = path.join(__dirname, 'data', 'instagram-browser');
 const INSTAGRAM_COOKIES_FILE = process.env.INSTAGRAM_COOKIES_FILE || '';
 const YOUTUBE_COOKIES_FILE = process.env.YOUTUBE_COOKIES_FILE || '';
@@ -59,7 +66,8 @@ const validVideoUrl = (value) => {
   } catch { return false; }
 };
 
-const server = http.createServer(async (req, res) => {
+const server = http.createServer((req, res) => {
+  (async () => {
   const requestUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   const pathname = requestUrl.pathname;
   const adAssetMatch = pathname.match(/^\/ads\/([a-f\d-]{36})\/creative$/i);
@@ -74,7 +82,7 @@ const server = http.createServer(async (req, res) => {
   }
   const publicOrderMatch = pathname.match(/^\/api\/ad-orders\/([A-Za-z\d_-]{43})$/);
   if (req.method === 'GET' && publicOrderMatch) {
-    const order = readAdOrderByToken(publicOrderMatch[1]);
+    const order = await readAdOrderByToken(publicOrderMatch[1]);
     if (!order) return json(res, 404, { error: 'Booking not found.' });
     return json(res, 200, publicOrderStatus(order));
   }
@@ -94,7 +102,8 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'GET' && pathname === '/admin/video-tests') return sendFile(res, path.join(__dirname, 'public', 'video-tests.html'), 'text/html; charset=utf-8');
     if (req.method === 'GET' && pathname === '/api/admin/orders') {
-      return json(res, 200, listAdOrders().map(({ advertiserToken, stripeSessionId, paymentIntentId, ...order }) => ({
+      const orders = await listAdOrders();
+      return json(res, 200, orders.map(({ advertiserToken, stripeSessionId, paymentIntentId, ...order }) => ({
         ...order,
         ctrPercent: order.impressions ? Number((((order.clicks || 0) / order.impressions) * 100).toFixed(2)) : 0
       })));
@@ -127,7 +136,7 @@ const server = http.createServer(async (req, res) => {
     return json(res, 202, { started: true, message: 'Log in in the Instagram window, then close it when finished.' });
   }
   if (req.method === 'GET' && pathname === '/api/ads/current') {
-    const active = listAdOrders().filter((order) => order.status === 'running' && new Date(order.campaignEndsAt) > new Date());
+    const active = (await listAdOrders()).filter((order) => order.status === 'running' && new Date(order.campaignEndsAt) > new Date());
     if (!active.length) return json(res, 200, { ad: null });
     const order = active[Math.floor(Date.now() / 30000) % active.length];
     return json(res, 200, { ad: { id: order.id, imageUrl: `/ads/${order.id}/creative`, clickUrl: `/ads/${order.id}/click` } });
@@ -330,6 +339,11 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'strict-origin-when-cross-origin' });
     res.end(data);
   });
+  })().catch((error) => {
+    console.error('Request failed:', error);
+    if (!res.headersSent) json(res, 500, { error: 'The request could not be completed.' });
+    else if (!res.destroyed) res.destroy();
+  });
 });
 
 function json(res, status, data) {
@@ -384,7 +398,6 @@ async function handleCreateAdOrder(req, res) {
 
   const id = crypto.randomUUID();
   const advertiserToken = crypto.randomBytes(32).toString('base64url');
-  const orderFolder = path.join(AD_ORDER_DIR, id);
   const creativeName = `creative.${creativeType.extension}`;
   const order = {
     id,
@@ -405,20 +418,25 @@ async function handleCreateAdOrder(req, res) {
     updatedAt: new Date().toISOString()
   };
   try {
-    await fs.promises.mkdir(orderFolder, { recursive: true });
-    await fs.promises.writeFile(path.join(orderFolder, creativeName), creative.data, { flag: 'wx' });
-    saveAdOrder(order);
+    await adStorage.saveCreative(id, creativeName, creative.data, creativeType.mimeType);
+    await saveAdOrder(order);
+  } catch (error) {
+    console.error('Could not persist the ad booking:', error);
+    return json(res, 503, { error: 'We could not securely save your booking. Please try again later.' });
+  }
+
+  try {
     const session = await createStripeCheckout(order);
     order.stripeSessionId = session.id;
     order.status = 'awaiting_payment';
     order.updatedAt = new Date().toISOString();
-    saveAdOrder(order);
+    await saveAdOrder(order);
     return json(res, 201, { checkoutUrl: session.url, statusUrl: `/advertise/status?token=${encodeURIComponent(advertiserToken)}` });
   } catch (error) {
     order.status = 'checkout_error';
     order.error = String(error.message || 'Checkout setup failed').slice(0, 300);
     order.updatedAt = new Date().toISOString();
-    saveAdOrder(order);
+    await saveAdOrder(order);
     return json(res, 502, { error: error.publicMessage || 'We couldn’t start secure checkout. Your uploaded creative was saved with this booking request; please contact us for help.' });
   }
 }
@@ -435,18 +453,18 @@ async function handleStripeWebhook(req, res) {
   catch { return json(res, 400, { error: 'Invalid event body.' }); }
   if (event.type === 'refund.updated') {
     const refund = event.data?.object;
-    const refundOrder = refund?.metadata?.ad_order_id ? readAdOrder(refund.metadata.ad_order_id) : null;
+    const refundOrder = refund?.metadata?.ad_order_id ? await readAdOrder(refund.metadata.ad_order_id) : null;
     if (refundOrder && refundOrder.stripeRefundId === refund.id) {
       refundOrder.paymentStatus = refund.status || refundOrder.paymentStatus;
       if (refund.status === 'succeeded') refundOrder.status = 'rejected_refunded';
       if (refund.status === 'failed' || refund.status === 'canceled') refundOrder.status = 'rejected_refund_failed';
       refundOrder.updatedAt = new Date().toISOString();
-      saveAdOrder(refundOrder);
+      await saveAdOrder(refundOrder);
     }
     return json(res, 200, { received: true });
   }
   const session = event.data?.object;
-  const order = session?.metadata?.ad_order_id ? readAdOrder(session.metadata.ad_order_id) : null;
+  const order = session?.metadata?.ad_order_id ? await readAdOrder(session.metadata.ad_order_id) : null;
   if (order && (!order.stripeSessionId || order.stripeSessionId === session.id)) {
     if (event.type === 'checkout.session.completed' && session.payment_status === 'paid') {
       order.status = 'paid_pending_review';
@@ -464,7 +482,7 @@ async function handleStripeWebhook(req, res) {
       order.paymentStatus = 'unpaid';
     }
     order.updatedAt = new Date().toISOString();
-    saveAdOrder(order);
+    await saveAdOrder(order);
   }
   return json(res, 200, { received: true });
 }
@@ -473,7 +491,7 @@ async function handleAdminDecision(req, res, id, decision) {
   let raw;
   try { raw = await readRequest(req, 4096); }
   catch (error) { return json(res, error.status || 400, { error: error.message }); }
-  const order = readAdOrder(id);
+  const order = await readAdOrder(id);
   if (!order) return json(res, 404, { error: 'Booking not found.' });
   if (decision === 'approve') {
     if (order.status !== 'paid_pending_review') return json(res, 409, { error: 'Only paid bookings awaiting review can be approved.' });
@@ -497,7 +515,7 @@ async function handleAdminDecision(req, res, id, decision) {
     }
   }
   order.updatedAt = new Date().toISOString();
-  saveAdOrder(order);
+  await saveAdOrder(order);
   return json(res, 200, { status: order.status });
 }
 
@@ -510,7 +528,8 @@ function getPaymentConfig(packageName) {
     && !/\.example(?:\/|$)/i.test(process.env.PUBLIC_BASE_URL)
     && (process.env.ADS_ADMIN_PASSWORD || '').length >= 16
     && Number.isInteger(amountCents) && amountCents > 0
-    && /^[a-z]{3}$/.test(currency));
+    && /^[a-z]{3}$/.test(currency)
+    && (process.env.RENDER !== 'true' || adStorage.isRemote));
   return { ready, amountCents, currency };
 }
 
@@ -612,45 +631,33 @@ function detectImageType(buffer) {
 }
 
 function saveAdOrder(order) {
-  fs.mkdirSync(AD_ORDER_DIR, { recursive: true });
-  const filename = path.join(AD_ORDER_DIR, `${order.id}.json`);
-  const temporary = `${filename}.${crypto.randomUUID()}.tmp`;
-  fs.writeFileSync(temporary, JSON.stringify(order, null, 2), { flag: 'wx' });
-  fs.renameSync(temporary, filename);
+  return adStorage.saveAdOrder(order);
 }
 
 function readAdOrder(id) {
-  if (!/^[a-f\d-]{36}$/i.test(id)) return null;
-  try { return JSON.parse(fs.readFileSync(path.join(AD_ORDER_DIR, `${id}.json`), 'utf8')); }
-  catch { return null; }
+  return adStorage.readAdOrder(id);
 }
 
-function readAdOrderByToken(token) {
+async function readAdOrderByToken(token) {
   if (!/^[A-Za-z\d_-]{43}$/.test(token)) return null;
   const tokenBuffer = Buffer.from(token);
-  for (const order of listAdOrders()) {
+  for (const order of await listAdOrders()) {
     const candidate = Buffer.from(order.advertiserToken || '');
     if (candidate.length === tokenBuffer.length && crypto.timingSafeEqual(candidate, tokenBuffer)) return order;
   }
   return null;
 }
 
-function listAdOrders() {
-  try {
-    return fs.readdirSync(AD_ORDER_DIR).filter((name) => /^[a-f\d-]{36}\.json$/i.test(name))
-      .map((name) => {
-        try {
-          const order = JSON.parse(fs.readFileSync(path.join(AD_ORDER_DIR, name), 'utf8'));
-          if (order.status === 'running' && order.campaignEndsAt && new Date(order.campaignEndsAt) <= new Date()) {
-            order.status = 'ended';
-            order.updatedAt = new Date().toISOString();
-            saveAdOrder(order);
-          }
-          return order;
-        } catch { return null; }
-      })
-      .filter(Boolean).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  } catch { return []; }
+async function listAdOrders() {
+  const orders = await adStorage.listAdOrders();
+  for (const order of orders) {
+    if (order.status === 'running' && order.campaignEndsAt && new Date(order.campaignEndsAt) <= new Date()) {
+      order.status = 'ended';
+      order.updatedAt = new Date().toISOString();
+      await saveAdOrder(order);
+    }
+  }
+  return orders.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
 function publicOrderStatus(order) {
@@ -673,29 +680,27 @@ function publicOrderStatus(order) {
   };
 }
 
-function serveApprovedCreative(res, id) {
-  const order = readAdOrder(id);
+async function serveApprovedCreative(res, id) {
+  const order = await readAdOrder(id);
   if (!order || order.status !== 'running' || new Date(order.campaignEndsAt) <= new Date()) return json(res, 404, { error: 'Ad is not active.' });
-  const filename = path.join(AD_ORDER_DIR, id, order.creativeName);
-  fs.readFile(filename, (error, data) => {
-    if (error) return json(res, 404, { error: 'Ad creative not found.' });
-    res.writeHead(200, {
-      'Content-Type': order.creativeMimeType,
-      'Content-Length': data.length,
-      'Cache-Control': 'public, max-age=300',
-      'X-Content-Type-Options': 'nosniff'
-    });
-    res.end(data);
+  const data = await adStorage.readCreative(id, order.creativeName);
+  if (!data) return json(res, 404, { error: 'Ad creative not found.' });
+  res.writeHead(200, {
+    'Content-Type': order.creativeMimeType,
+    'Content-Length': data.length,
+    'Cache-Control': 'public, max-age=300',
+    'X-Content-Type-Options': 'nosniff'
   });
+  res.end(data);
 }
 
-function handleAdMetric(res, id, kind) {
-  const order = readAdOrder(id);
+async function handleAdMetric(res, id, kind) {
+  const order = await readAdOrder(id);
   if (!order || order.status !== 'running' || new Date(order.campaignEndsAt) <= new Date()) return json(res, 404, { error: 'Ad is not active.' });
   if (kind === 'click') {
     order.clicks = (order.clicks || 0) + 1;
     order.updatedAt = new Date().toISOString();
-    saveAdOrder(order);
+    await saveAdOrder(order);
     if (!order.website) return json(res, 404, { error: 'Ad destination is not set.' });
     res.writeHead(302, { Location: order.website, 'Cache-Control': 'no-store' });
     res.end();
@@ -703,7 +708,7 @@ function handleAdMetric(res, id, kind) {
   }
   order.impressions = (order.impressions || 0) + 1;
   order.updatedAt = new Date().toISOString();
-  saveAdOrder(order);
+  await saveAdOrder(order);
   res.writeHead(204, { 'Cache-Control': 'no-store' });
   res.end();
 }
@@ -724,15 +729,13 @@ function requireAdmin(res) {
   res.end('Admin access required.');
 }
 
-function sendAdCreative(res, id) {
-  const order = readAdOrder(id);
+async function sendAdCreative(res, id) {
+  const order = await readAdOrder(id);
   if (!order) return json(res, 404, { error: 'Creative not found.' });
-  const filename = path.join(AD_ORDER_DIR, id, order.creativeName);
-  fs.readFile(filename, (error, data) => {
-    if (error) return json(res, 404, { error: 'Creative not found.' });
-    res.writeHead(200, { 'Content-Type': order.creativeMimeType, 'Content-Length': data.length, 'Content-Disposition': 'inline', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store' });
-    res.end(data);
-  });
+  const data = await adStorage.readCreative(id, order.creativeName);
+  if (!data) return json(res, 404, { error: 'Creative not found.' });
+  res.writeHead(200, { 'Content-Type': order.creativeMimeType, 'Content-Length': data.length, 'Content-Disposition': 'inline', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store' });
+  res.end(data);
 }
 
 function sendFile(res, filename, type) {
