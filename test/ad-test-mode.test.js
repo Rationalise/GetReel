@@ -57,8 +57,11 @@ test('no-payment test bookings require admin auth and stay unpublished', async (
       SUPABASE_URL: `http://127.0.0.1:${storagePort}`,
       SUPABASE_SERVICE_ROLE_KEY: 'test-storage-key',
       SUPABASE_STORAGE_BUCKET: 'ad-creatives',
-      STRIPE_SECRET_KEY: '',
-      STRIPE_WEBHOOK_SECRET: ''
+      STRIPE_SECRET_KEY: 'sk_test_noCheckoutShouldHappen',
+      STRIPE_WEBHOOK_SECRET: 'whsec_noCheckoutShouldHappen',
+      PUBLIC_BASE_URL: 'https://getreel.onrender.com',
+      ADS_PRICE_7DAY_CENTS: '19900',
+      ADS_CURRENCY: 'USD'
     },
     stdio: ['ignore', 'pipe', 'pipe']
   });
@@ -84,7 +87,7 @@ test('no-payment test bookings require admin auth and stay unpublished', async (
   }
   assert.ok(configResponse, `GetReel did not start in time: ${appOutput}`);
   const config = await configResponse.json();
-  assert.equal(config.checkoutEnabled, false);
+  assert.equal(config.checkoutEnabled, true);
   assert.equal(config.testBookingsEnabled, true);
 
   const form = new FormData();

@@ -543,9 +543,7 @@ function getPaymentConfig(packageName) {
 
 function isTestBookingModeAvailable() {
   return process.env.ADS_ENABLE_TEST_BOOKINGS === 'true'
-    && adStorage.isRemote
-    && !getPaymentConfig('7day').ready
-    && !getPaymentConfig('30day').ready;
+    && adStorage.isRemote;
 }
 
 async function createStripeCheckout(order) {
