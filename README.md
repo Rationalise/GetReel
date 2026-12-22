@@ -31,12 +31,12 @@ The exported file is an active login credential: never commit it, paste it into 
 
 ### Use a signed-in YouTube account on Render
 
-YouTube may challenge downloads from Render's server IP with “Sign in to confirm you're not a bot.” If that happens, install Firefox from Mozilla, sign in to YouTube there, close Firefox, then export its cookies to a file outside the repository. Firefox avoids Chrome's Windows DPAPI cookie-decryption issue:
+YouTube may challenge downloads from Render's server IP with “Sign in to confirm you're not a bot.” YouTube rotates account cookies when a signed-in tab is reopened, so do **not** export them with yt-dlp's `--cookies-from-browser` option. Instead, follow yt-dlp's [YouTube cookie export guidance](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies):
 
-```powershell
-$cookiePath = Join-Path $env:USERPROFILE 'Downloads\youtube-cookies.txt'
-.\bin\yt-dlp.exe --cookies-from-browser firefox --cookies $cookiePath --skip-download 'https://www.youtube.com/shorts/jyeHx8xhy2I'
-```
+1. Install the Firefox [`cookies.txt` add-on](https://addons.mozilla.org/en-US/firefox/addon/cookies-txt/) and allow it to run in private windows.
+2. Open one Firefox Private Window, sign in to YouTube, and in the same tab navigate to `https://www.youtube.com/robots.txt`.
+3. Use the add-on to export only the `youtube.com` cookies to `youtube-cookies.txt` outside the repository.
+4. Close that Private Window immediately after exporting, and do not reopen that YouTube session.
 
 In Render → **Environment**, add a separate Secret File named `youtube-cookies.txt` with the exported file contents. Add the environment variable `YOUTUBE_COOKIES_FILE` with value `/etc/secrets/youtube-cookies.txt`, save, and redeploy. Keep it separate from the Instagram Secret File.
 
