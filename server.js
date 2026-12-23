@@ -32,6 +32,11 @@ const progressResults = new Map();
 const PROGRESS_RESULT_TTL_MS = 10 * 60 * 1000;
 const isLocalHost = () => ['127.0.0.1', 'localhost', '::1'].includes(HOST.replace(/^\[|\]$/g, '').toLowerCase());
 const isMainPageAdsEnabled = () => (process.env.ADS_MAINPAGE_ENABLED || 'true').trim().toLowerCase() !== 'false';
+const analyticsMeasurementId = (process.env.GA_MEASUREMENT_ID || '').trim();
+if (analyticsMeasurementId && !/^G-[A-Z\d]+$/i.test(analyticsMeasurementId)) {
+  console.error('Ignoring invalid GA_MEASUREMENT_ID; expected a Google Analytics ID such as G-XXXXXXXXXX.');
+}
+const validAnalyticsMeasurementId = /^G-[A-Z\d]+$/i.test(analyticsMeasurementId) ? analyticsMeasurementId : null;
 const isInstagramUrl = (value) => {
   try { return ['instagram.com', 'www.instagram.com', 'm.instagram.com'].includes(new URL(value).hostname); }
   catch { return false; }
@@ -131,6 +136,7 @@ const server = http.createServer((req, res) => {
       checkoutEnabled: week.ready || month.ready,
       testBookingsEnabled: isTestBookingModeAvailable(),
       mainPageAdsEnabled: isMainPageAdsEnabled(),
+      analyticsMeasurementId: validAnalyticsMeasurementId,
       instagramLoginAvailable: !INSTAGRAM_COOKIES_FILE && isLocalHost(),
       currency: (process.env.ADS_CURRENCY || 'usd').toUpperCase(),
       prices: { '7day': week.ready ? week.amountCents : null, '30day': month.ready ? month.amountCents : null }

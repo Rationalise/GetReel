@@ -60,6 +60,7 @@ test('no-payment test bookings require admin auth and stay unpublished', async (
       ADS_ADMIN_PASSWORD: ADMIN_PASSWORD,
       ADS_ENABLE_TEST_BOOKINGS: 'true',
       ADS_MAINPAGE_ENABLED: 'false',
+      GA_MEASUREMENT_ID: 'G-TEST123ABC',
       SUPABASE_URL: `http://127.0.0.1:${storagePort}`,
       SUPABASE_SERVICE_ROLE_KEY: 'test-storage-key',
       SUPABASE_STORAGE_BUCKET: 'ad-creatives',
@@ -96,12 +97,20 @@ test('no-payment test bookings require admin auth and stay unpublished', async (
   assert.equal(config.checkoutEnabled, true);
   assert.equal(config.testBookingsEnabled, true);
   assert.equal(config.mainPageAdsEnabled, false);
+  assert.equal(config.analyticsMeasurementId, 'G-TEST123ABC');
 
   const authorization = `Basic ${Buffer.from(`admin:${ADMIN_PASSWORD}`).toString('base64')}`;
   const advertisePage = await fetch(`${baseUrl}/advertise`);
   assert.match(await advertisePage.text(), /favicon-ad\.svg/);
   const homepage = await fetch(`${baseUrl}/`);
-  assert.match(await homepage.text(), /id="site-banner"[^>]*hidden/);
+  const homepageHtml = await homepage.text();
+  assert.match(homepageHtml, /id="site-banner"[^>]*hidden/);
+  assert.match(homepageHtml, /id="advertise-link" href="\/advertise" hidden/);
+  const appScript = await fetch(`${baseUrl}/app.js`);
+  const appScriptText = await appScript.text();
+  assert.match(appScriptText, /download_click/);
+  assert.match(appScriptText, /advertise_click/);
+  assert.match(appScriptText, /page_location: `\$\{window\.location\.origin\}\$\{window\.location\.pathname\}`/);
   const adminScript = await fetch(`${baseUrl}/admin-ads.js`);
   assert.equal(adminScript.status, 200);
   assert.match(await adminScript.text(), /admin\/api\/orders/);

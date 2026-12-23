@@ -65,6 +65,12 @@ Stripe Checkout is a separate Stripe-hosted page, not part of the ad preview. On
 
 Set `ADS_MAINPAGE_ENABLED=false` in the server environment to hide the ad slot and stop serving live ads on the main page. The default is enabled. This does not disable advertiser checkout; private tokenized upload previews remain available for testing.
 
+### Free visit and click analytics
+
+The site has optional Google Analytics 4 tracking. Create a free GA4 property and web data stream for your site, then set `GA_MEASUREMENT_ID` in Render to the stream's `G-...` measurement ID and redeploy. Page views are recorded without query strings or referrers; the site also records `download_click` after a valid link is submitted and `advertise_click` when the Advertise link is clicked. These clicks indicate user intent, not a successfully completed download or booking. Leave the variable unset to keep analytics disabled. View visits in GA4 Reports and recent page views/events in Realtime; custom events can take time to appear in standard reports.
+
+Google Analytics is a third-party service and may use cookies or process visitor data. Add an accurate privacy notice and any consent controls required for your audience before enabling it. This integration does not send the submitted video URL to GA4.
+
 ### Supabase storage on Render
 
 The app stores booking records and creative files in the local filesystem by default (`data/ad-orders`). Render's filesystem is ephemeral, so configure Supabase Storage to retain both across deploys and restarts:

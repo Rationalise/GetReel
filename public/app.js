@@ -20,7 +20,9 @@ const queuePanel = document.querySelector('#download-queue');
 const queueList = document.querySelector('#queue-list');
 const queueCount = document.querySelector('#queue-count');
 const clearFinishedButton = document.querySelector('#clear-finished');
+const advertiseLink = document.querySelector('#advertise-link');
 const queueItems = [];
+const pendingAnalyticsEvents = [];
 let progressEvents = null;
 let queueRunning = false;
 let activeQueueItem = null;
@@ -28,6 +30,18 @@ let activeJobId = null;
 let activeFinish = null;
 
 document.querySelector('#year').textContent = new Date().getFullYear();
+
+advertiseLink.addEventListener('click', () => trackAnalyticsEvent('advertise_click'));
+fetch('/api/config')
+  .then((response) => {
+    if (!response.ok) throw new Error('Homepage configuration request failed.');
+    return response.json();
+  })
+  .then((config) => {
+    advertiseLink.hidden = !config.mainPageAdsEnabled;
+    if (config.analyticsMeasurementId) initializeAnalytics(config.analyticsMeasurementId);
+  })
+  .catch((error) => console.error('Could not load homepage configuration:', error));
 
 applyTheme(document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
 themeButton.addEventListener('click', () => {
@@ -70,6 +84,7 @@ form.addEventListener('submit', (event) => {
     return;
   }
 
+  trackAnalyticsEvent('download_click');
   const item = {
     url: input.value.trim(),
     status: 'queued',
@@ -111,6 +126,43 @@ function applyTheme(theme, save = false) {
       setMessage('Theme changed, but this browser could not save your preference.');
     }
   }
+}
+
+function initializeAnalytics(measurementId) {
+  if (!/^G-[A-Z\d]+$/i.test(measurementId)) {
+    console.error('The configured Google Analytics measurement ID is invalid.');
+    return;
+  }
+
+  const script = document.createElement('script');
+  script.async = true;
+  script.src = `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(measurementId)}`;
+  script.addEventListener('error', () => console.error('Could not load the Google Analytics tag.'));
+  document.head.append(script);
+
+  window.dataLayer = window.dataLayer || [];
+  window.gtag = function () {
+    window.dataLayer.push(arguments);
+  };
+  window.gtag('js', new Date());
+  window.gtag('config', measurementId, {
+    send_page_view: false,
+    allow_google_signals: false,
+    allow_ad_personalization_signals: false
+  });
+  window.gtag('event', 'page_view', {
+    page_location: `${window.location.origin}${window.location.pathname}`,
+    page_referrer: ''
+  });
+  pendingAnalyticsEvents.splice(0).forEach((eventName) => window.gtag('event', eventName));
+}
+
+function trackAnalyticsEvent(eventName) {
+  if (typeof window.gtag === 'function') {
+    window.gtag('event', eventName);
+    return;
+  }
+  pendingAnalyticsEvents.push(eventName);
 }
 
 function createQueueRow() {
