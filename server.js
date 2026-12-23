@@ -359,10 +359,10 @@ const server = http.createServer((req, res) => {
 
   if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed.' });
   const file = pathname === '/' ? 'index.html' : pathname === '/advertise' ? 'advertise.html' : pathname.slice(1);
-  if (!['index.html', 'styles.css', 'interaction.css', 'app.js', 'ads.js', 'favicon.svg', 'favicon-ad.svg', 'favicon-test.svg', 'advertise.html', 'advertise.css', 'booking.css', 'advertise.js', 'advertise-status.js', 'advertise-success.html', 'advertise-status.html', 'admin-ads.html', 'admin-ads.js', 'video-tests.js', 'video-tests.css', 'page-preview.css'].includes(file)) return json(res, 404, { error: 'Not found.' });
+  if (!['index.html', 'styles.css', 'interaction.css', 'app.js', 'ads.js', 'favicon.svg', 'favicon-ad.svg', 'favicon-test.svg', 'advertise.html', 'advertise.css', 'booking.css', 'advertise.js', 'advertise-status.js', 'advertise-success.html', 'advertise-status.html', 'admin-ads.html', 'admin-ads.js', 'video-tests.js', 'video-tests.css', 'page-preview.css', 'googlec67443821257d159.html'].includes(file)) return json(res, 404, { error: 'Not found.' });
   fs.readFile(path.join(__dirname, 'public', file), (err, data) => {
     if (err) return json(res, 404, { error: 'Not found.' });
-    const type = file.endsWith('.css') ? 'text/css; charset=utf-8' : file.endsWith('.js') ? 'text/javascript; charset=utf-8' : file.endsWith('.svg') ? 'image/svg+xml' : 'text/html; charset=utf-8';
+    const type = file === 'googlec67443821257d159.html' ? 'text/plain; charset=utf-8' : file.endsWith('.css') ? 'text/css; charset=utf-8' : file.endsWith('.js') ? 'text/javascript; charset=utf-8' : file.endsWith('.svg') ? 'image/svg+xml' : 'text/html; charset=utf-8';
     res.writeHead(200, { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'strict-origin-when-cross-origin' });
     res.end(data);
   });

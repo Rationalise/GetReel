@@ -106,6 +106,10 @@ test('no-payment test bookings require admin auth and stay unpublished', async (
   const homepageHtml = await homepage.text();
   assert.match(homepageHtml, /id="site-banner"[^>]*hidden/);
   assert.match(homepageHtml, /id="advertise-link" href="\/advertise" hidden/);
+  const verification = await fetch(`${baseUrl}/googlec67443821257d159.html`);
+  assert.equal(verification.status, 200);
+  assert.match(verification.headers.get('content-type'), /text\/plain/);
+  assert.equal((await verification.text()).trim(), 'google-site-verification: googlec67443821257d159.html');
   const appScript = await fetch(`${baseUrl}/app.js`);
   const appScriptText = await appScript.text();
   assert.match(appScriptText, /download_click/);
