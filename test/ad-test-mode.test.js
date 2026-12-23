@@ -61,8 +61,9 @@ test('no-payment test bookings require admin auth and stay unpublished', async (
       ADS_ENABLE_TEST_BOOKINGS: 'true',
       ADS_MAINPAGE_ENABLED: 'false',
       GA_MEASUREMENT_ID: 'G-TEST123ABC',
-      COUNTER_API_WORKSPACE: '',
-      COUNTER_API_TOKEN: '',
+      GA4_PROPERTY_ID: '',
+      GA4_SERVICE_ACCOUNT_EMAIL: '',
+      GA4_SERVICE_ACCOUNT_PRIVATE_KEY: '',
       SUPABASE_URL: `http://127.0.0.1:${storagePort}`,
       SUPABASE_SERVICE_ROLE_KEY: 'test-storage-key',
       SUPABASE_STORAGE_BUCKET: 'ad-creatives',
@@ -110,7 +111,7 @@ test('no-payment test bookings require admin auth and stay unpublished', async (
   assert.match(homepageHtml, /id="site-banner"[^>]*hidden/);
   assert.match(homepageHtml, /id="advertise-link" href="\/advertise" hidden/);
   assert.match(homepageHtml, /id="visitor-counter" class="footer-visitor-counter" hidden/);
-  assert.equal((await fetch(`${baseUrl}/api/visitor-count`, { method: 'POST' })).status, 503);
+  assert.equal((await fetch(`${baseUrl}/api/visitor-count`)).status, 503);
   const verification = await fetch(`${baseUrl}/googlec67443821257d159.html`);
   assert.equal(verification.status, 200);
   assert.match(verification.headers.get('content-type'), /text\/plain/);

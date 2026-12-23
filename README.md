@@ -73,7 +73,13 @@ Google Analytics is a third-party service and may use cookies or process visitor
 
 ### Optional footer visit counter
 
-The homepage can show a public total of homepage visits in the footer. It counts homepage loads, not unique people, and uses CounterAPI's free tier (currently limited to 1,000 increments per day). Create a CounterAPI account, workspace, and write-enabled API token, then set `COUNTER_API_WORKSPACE` and `COUNTER_API_TOKEN` in Render and redeploy. The token stays on the server and is not exposed to browsers. Leave either variable unset to keep the counter hidden. CounterAPI is a third-party service; its availability and free-tier limits apply.
+The homepage can show a public GA4 total-users count in the footer. This uses the same GA4 property as website analytics, but requires the [Google Analytics Data API](https://developers.google.com/analytics/devguides/reporting/data/v1) and a Google Cloud service account:
+
+1. In Google Cloud Console, enable **Google Analytics Data API** and create a service account with a JSON key.
+2. In GA4, open **Admin → Property access management** and add the service account's `client_email` as a **Viewer**.
+3. In Render → **Environment**, set `GA4_PROPERTY_ID` to the numeric GA4 Property ID (not the `G-...` Measurement ID), `GA4_SERVICE_ACCOUNT_EMAIL` to `client_email`, and `GA4_SERVICE_ACCOUNT_PRIVATE_KEY` to `private_key` from the JSON file.
+
+Keep the private key only in Render; never expose or commit it. The displayed value is GA4's estimated all-time users, cached for 15 minutes, and may lag behind Realtime. The counter stays hidden until all three settings are valid.
 
 ### Supabase storage on Render
 

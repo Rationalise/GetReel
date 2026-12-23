@@ -167,17 +167,17 @@ function trackAnalyticsEvent(eventName) {
 }
 
 function updateVisitorCount() {
-  fetch('/api/visitor-count', { method: 'POST' })
+  fetch('/api/visitor-count')
     .then((response) => {
       if (!response.ok) throw new Error(`Visitor counter request failed (${response.status}).`);
       return response.json();
     })
-    .then(({ visits }) => {
-      if (!Number.isSafeInteger(visits) || visits < 0) throw new Error('Visitor counter returned an invalid value.');
-      document.querySelector('#visitor-count').textContent = new Intl.NumberFormat().format(visits);
+    .then(({ visitors }) => {
+      if (!Number.isSafeInteger(visitors) || visitors < 0) throw new Error('Visitor counter returned an invalid value.');
+      document.querySelector('#visitor-count').textContent = new Intl.NumberFormat().format(visitors);
       document.querySelector('#visitor-counter').hidden = false;
     })
-    .catch((error) => console.error('Could not update visitor count:', error));
+    .catch((error) => console.error('Could not load visitor count:', error));
 }
 
 function createQueueRow() {

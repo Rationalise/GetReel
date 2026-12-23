@@ -32,12 +32,27 @@ const progressResults = new Map();
 const PROGRESS_RESULT_TTL_MS = 10 * 60 * 1000;
 const isLocalHost = () => ['127.0.0.1', 'localhost', '::1'].includes(HOST.replace(/^\[|\]$/g, '').toLowerCase());
 const isMainPageAdsEnabled = () => (process.env.ADS_MAINPAGE_ENABLED || 'true').trim().toLowerCase() !== 'false';
-const counterApiWorkspace = (process.env.COUNTER_API_WORKSPACE || '').trim();
-const counterApiToken = (process.env.COUNTER_API_TOKEN || '').trim();
-if (Boolean(counterApiWorkspace) !== Boolean(counterApiToken)) {
-  console.error('Visitor counter requires both COUNTER_API_WORKSPACE and COUNTER_API_TOKEN.');
+const ga4PropertyId = (process.env.GA4_PROPERTY_ID || '').trim();
+const ga4ServiceAccountEmail = (process.env.GA4_SERVICE_ACCOUNT_EMAIL || '').trim();
+const ga4ServiceAccountPrivateKey = (process.env.GA4_SERVICE_ACCOUNT_PRIVATE_KEY || '').replace(/\\n/g, '\n').trim();
+const visitorCounterConfigurationProvided = Boolean(ga4PropertyId || ga4ServiceAccountEmail || ga4ServiceAccountPrivateKey);
+const visitorCounterConfigurationValid = /^\d+$/.test(ga4PropertyId)
+  && /^[^\s@]+@[^\s@]+$/.test(ga4ServiceAccountEmail)
+  && ga4ServiceAccountPrivateKey.includes('-----BEGIN PRIVATE KEY-----')
+  && ga4ServiceAccountPrivateKey.includes('-----END PRIVATE KEY-----');
+if (visitorCounterConfigurationProvided && !visitorCounterConfigurationValid) {
+  console.error('GA4 footer counter requires a numeric GA4_PROPERTY_ID, service account email, and valid private key.');
 }
-const isVisitorCounterEnabled = () => Boolean(counterApiWorkspace && counterApiToken);
+const isVisitorCounterEnabled = () => visitorCounterConfigurationValid;
+const GA4_VISITORS_CACHE_MS = 15 * 60 * 1000;
+const GOOGLE_OAUTH_TOKEN_URL = 'https://oauth2.googleapis.com/token';
+const GA4_DATA_API_SCOPE = 'https://www.googleapis.com/auth/analytics.readonly';
+let ga4AccessToken = '';
+let ga4AccessTokenExpiresAt = 0;
+let ga4AccessTokenRequest = null;
+let ga4VisitorsCache = null;
+let ga4VisitorsCacheExpiresAt = 0;
+let ga4VisitorsRequest = null;
 const analyticsMeasurementId = (process.env.GA_MEASUREMENT_ID || '').trim();
 if (analyticsMeasurementId && !/^G-[A-Z\d]+$/i.test(analyticsMeasurementId)) {
   console.error('Ignoring invalid GA_MEASUREMENT_ID; expected a Google Analytics ID such as G-XXXXXXXXXX.');
@@ -149,9 +164,8 @@ const server = http.createServer((req, res) => {
       prices: { '7day': week.ready ? week.amountCents : null, '30day': month.ready ? month.amountCents : null }
     });
   }
-  if (req.method === 'POST' && pathname === '/api/visitor-count') {
+  if (req.method === 'GET' && pathname === '/api/visitor-count') {
     if (!isVisitorCounterEnabled()) return json(res, 503, { error: 'Visitor counter is not configured.' });
-    if (!isSameOriginRequest(req)) return json(res, 403, { error: 'The request origin is not allowed.' });
     return handleVisitorCount(res);
   }
   if (req.method === 'GET' && pathname === '/api/instagram/login') {
@@ -390,46 +404,112 @@ function json(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
-function isSameOriginRequest(req) {
-  const host = (req.headers.host || '').toLowerCase();
-  const forwardedProtocol = (req.headers['x-forwarded-proto'] || 'http').split(',')[0].trim().toLowerCase();
+async function handleVisitorCount(res) {
   try {
-    const origin = new URL(req.headers.origin);
-    return origin.host.toLowerCase() === host && origin.protocol === `${forwardedProtocol}:`;
-  } catch {
-    return false;
+    if (!ga4VisitorsRequest && (!ga4VisitorsCache || Date.now() >= ga4VisitorsCacheExpiresAt)) {
+      ga4VisitorsRequest = fetchGA4TotalUsers();
+    }
+    if (ga4VisitorsRequest) {
+      try {
+        ga4VisitorsCache = await ga4VisitorsRequest;
+        ga4VisitorsCacheExpiresAt = Date.now() + GA4_VISITORS_CACHE_MS;
+      } finally {
+        ga4VisitorsRequest = null;
+      }
+    }
+    return json(res, 200, { visitors: ga4VisitorsCache });
+  } catch (error) {
+    console.error('Could not fetch the GA4 visitor count:', error);
+    return json(res, 502, { error: 'Visitor count is temporarily unavailable.' });
   }
 }
 
-async function handleVisitorCount(res) {
+async function fetchGA4TotalUsers() {
+  const accessToken = await getGA4AccessToken();
   let response;
   try {
-    const counterUrl = `https://api.counterapi.dev/v2/${encodeURIComponent(counterApiWorkspace)}/homepage-visits/up`;
-    response = await fetch(counterUrl, {
-      headers: { Authorization: `Bearer ${counterApiToken}` },
+    response = await fetch(`https://analyticsdata.googleapis.com/v1beta/properties/${ga4PropertyId}:runReport`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        dateRanges: [{ startDate: '2020-01-01', endDate: 'today' }],
+        metrics: [{ name: 'totalUsers' }]
+      }),
       signal: AbortSignal.timeout(8000)
     });
   } catch (error) {
-    console.error('Could not reach CounterAPI:', error);
-    return json(res, 502, { error: 'Visitor counter is temporarily unavailable.' });
+    throw new Error(`GA4 Data API request failed: ${error.message}`);
   }
 
   let result;
-  try {
-    result = await response.json();
-  } catch (error) {
-    console.error('CounterAPI returned an invalid response:', error);
-    return json(res, 502, { error: 'Visitor counter is temporarily unavailable.' });
-  }
+  try { result = await response.json(); }
+  catch (error) { throw new Error(`GA4 Data API returned invalid JSON: ${error.message}`); }
   if (!response.ok) {
-    console.error(`CounterAPI returned HTTP ${response.status}.`);
-    return json(res, 502, { error: 'Visitor counter is temporarily unavailable.' });
+    const detail = result?.error?.message ? `: ${result.error.message}` : '';
+    throw new Error(`GA4 Data API returned HTTP ${response.status}${detail}.`);
   }
-  if (!Number.isSafeInteger(result?.value) || result.value < 0) {
-    console.error('CounterAPI returned an invalid visit count.');
-    return json(res, 502, { error: 'Visitor counter is temporarily unavailable.' });
+  const rawCount = result?.rows?.[0]?.metricValues?.[0]?.value || '0';
+  const visitors = Number(rawCount);
+  if (!Number.isSafeInteger(visitors) || visitors < 0) {
+    throw new Error('GA4 Data API returned an invalid totalUsers count.');
   }
-  return json(res, 200, { visits: result.value });
+  return visitors;
+}
+
+async function getGA4AccessToken() {
+  if (ga4AccessToken && Date.now() < ga4AccessTokenExpiresAt - 60_000) return ga4AccessToken;
+  if (ga4AccessTokenRequest) return ga4AccessTokenRequest;
+
+  ga4AccessTokenRequest = requestGA4AccessToken();
+  try {
+    return await ga4AccessTokenRequest;
+  } finally {
+    ga4AccessTokenRequest = null;
+  }
+}
+
+async function requestGA4AccessToken() {
+  const issuedAt = Math.floor(Date.now() / 1000);
+  const encodedHeader = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
+  const encodedClaims = Buffer.from(JSON.stringify({
+    iss: ga4ServiceAccountEmail,
+    scope: GA4_DATA_API_SCOPE,
+    aud: GOOGLE_OAUTH_TOKEN_URL,
+    iat: issuedAt,
+    exp: issuedAt + 3600
+  })).toString('base64url');
+  const unsignedAssertion = `${encodedHeader}.${encodedClaims}`;
+  const signature = crypto.sign('RSA-SHA256', Buffer.from(unsignedAssertion), ga4ServiceAccountPrivateKey).toString('base64url');
+  const assertion = `${unsignedAssertion}.${signature}`;
+
+  let response;
+  try {
+    response = await fetch(GOOGLE_OAUTH_TOKEN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+        assertion
+      }),
+      signal: AbortSignal.timeout(8000)
+    });
+  } catch (error) {
+    throw new Error(`Google OAuth token request failed: ${error.message}`);
+  }
+
+  let result;
+  try { result = await response.json(); }
+  catch (error) { throw new Error(`Google OAuth returned invalid JSON: ${error.message}`); }
+  if (!response.ok || typeof result?.access_token !== 'string') {
+    const detail = result?.error_description || result?.error || '';
+    throw new Error(`Google OAuth token request returned HTTP ${response.status}${detail ? `: ${detail}` : ''}.`);
+  }
+  ga4AccessToken = result.access_token;
+  ga4AccessTokenExpiresAt = Date.now() + Math.max(0, Number(result.expires_in) || 3600) * 1000;
+  return ga4AccessToken;
 }
 
 function loadLocalEnv() {
