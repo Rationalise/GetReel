@@ -32,6 +32,12 @@ const progressResults = new Map();
 const PROGRESS_RESULT_TTL_MS = 10 * 60 * 1000;
 const isLocalHost = () => ['127.0.0.1', 'localhost', '::1'].includes(HOST.replace(/^\[|\]$/g, '').toLowerCase());
 const isMainPageAdsEnabled = () => (process.env.ADS_MAINPAGE_ENABLED || 'true').trim().toLowerCase() !== 'false';
+const counterApiWorkspace = (process.env.COUNTER_API_WORKSPACE || '').trim();
+const counterApiToken = (process.env.COUNTER_API_TOKEN || '').trim();
+if (Boolean(counterApiWorkspace) !== Boolean(counterApiToken)) {
+  console.error('Visitor counter requires both COUNTER_API_WORKSPACE and COUNTER_API_TOKEN.');
+}
+const isVisitorCounterEnabled = () => Boolean(counterApiWorkspace && counterApiToken);
 const analyticsMeasurementId = (process.env.GA_MEASUREMENT_ID || '').trim();
 if (analyticsMeasurementId && !/^G-[A-Z\d]+$/i.test(analyticsMeasurementId)) {
   console.error('Ignoring invalid GA_MEASUREMENT_ID; expected a Google Analytics ID such as G-XXXXXXXXXX.');
@@ -137,10 +143,16 @@ const server = http.createServer((req, res) => {
       testBookingsEnabled: isTestBookingModeAvailable(),
       mainPageAdsEnabled: isMainPageAdsEnabled(),
       analyticsMeasurementId: validAnalyticsMeasurementId,
+      visitorCounterEnabled: isVisitorCounterEnabled(),
       instagramLoginAvailable: !INSTAGRAM_COOKIES_FILE && isLocalHost(),
       currency: (process.env.ADS_CURRENCY || 'usd').toUpperCase(),
       prices: { '7day': week.ready ? week.amountCents : null, '30day': month.ready ? month.amountCents : null }
     });
+  }
+  if (req.method === 'POST' && pathname === '/api/visitor-count') {
+    if (!isVisitorCounterEnabled()) return json(res, 503, { error: 'Visitor counter is not configured.' });
+    if (!isSameOriginRequest(req)) return json(res, 403, { error: 'The request origin is not allowed.' });
+    return handleVisitorCount(res);
   }
   if (req.method === 'GET' && pathname === '/api/instagram/login') {
     if (!isLocalHost()) {
@@ -376,6 +388,48 @@ const server = http.createServer((req, res) => {
 function json(res, status, data) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(data));
+}
+
+function isSameOriginRequest(req) {
+  const host = (req.headers.host || '').toLowerCase();
+  const forwardedProtocol = (req.headers['x-forwarded-proto'] || 'http').split(',')[0].trim().toLowerCase();
+  try {
+    const origin = new URL(req.headers.origin);
+    return origin.host.toLowerCase() === host && origin.protocol === `${forwardedProtocol}:`;
+  } catch {
+    return false;
+  }
+}
+
+async function handleVisitorCount(res) {
+  let response;
+  try {
+    const counterUrl = `https://api.counterapi.dev/v2/${encodeURIComponent(counterApiWorkspace)}/homepage-visits/up`;
+    response = await fetch(counterUrl, {
+      headers: { Authorization: `Bearer ${counterApiToken}` },
+      signal: AbortSignal.timeout(8000)
+    });
+  } catch (error) {
+    console.error('Could not reach CounterAPI:', error);
+    return json(res, 502, { error: 'Visitor counter is temporarily unavailable.' });
+  }
+
+  let result;
+  try {
+    result = await response.json();
+  } catch (error) {
+    console.error('CounterAPI returned an invalid response:', error);
+    return json(res, 502, { error: 'Visitor counter is temporarily unavailable.' });
+  }
+  if (!response.ok) {
+    console.error(`CounterAPI returned HTTP ${response.status}.`);
+    return json(res, 502, { error: 'Visitor counter is temporarily unavailable.' });
+  }
+  if (!Number.isSafeInteger(result?.value) || result.value < 0) {
+    console.error('CounterAPI returned an invalid visit count.');
+    return json(res, 502, { error: 'Visitor counter is temporarily unavailable.' });
+  }
+  return json(res, 200, { visits: result.value });
 }
 
 function loadLocalEnv() {

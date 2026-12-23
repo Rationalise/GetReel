@@ -40,6 +40,7 @@ fetch('/api/config')
   .then((config) => {
     advertiseLink.hidden = !config.mainPageAdsEnabled;
     if (config.analyticsMeasurementId) initializeAnalytics(config.analyticsMeasurementId);
+    if (config.visitorCounterEnabled) updateVisitorCount();
   })
   .catch((error) => console.error('Could not load homepage configuration:', error));
 
@@ -163,6 +164,20 @@ function trackAnalyticsEvent(eventName) {
     return;
   }
   pendingAnalyticsEvents.push(eventName);
+}
+
+function updateVisitorCount() {
+  fetch('/api/visitor-count', { method: 'POST' })
+    .then((response) => {
+      if (!response.ok) throw new Error(`Visitor counter request failed (${response.status}).`);
+      return response.json();
+    })
+    .then(({ visits }) => {
+      if (!Number.isSafeInteger(visits) || visits < 0) throw new Error('Visitor counter returned an invalid value.');
+      document.querySelector('#visitor-count').textContent = new Intl.NumberFormat().format(visits);
+      document.querySelector('#visitor-counter').hidden = false;
+    })
+    .catch((error) => console.error('Could not update visitor count:', error));
 }
 
 function createQueueRow() {

@@ -71,6 +71,10 @@ The site has optional Google Analytics 4 tracking. Create a free GA4 property an
 
 Google Analytics is a third-party service and may use cookies or process visitor data. Add an accurate privacy notice and any consent controls required for your audience before enabling it. This integration does not send the submitted video URL to GA4.
 
+### Optional footer visit counter
+
+The homepage can show a public total of homepage visits in the footer. It counts homepage loads, not unique people, and uses CounterAPI's free tier (currently limited to 1,000 increments per day). Create a CounterAPI account, workspace, and write-enabled API token, then set `COUNTER_API_WORKSPACE` and `COUNTER_API_TOKEN` in Render and redeploy. The token stays on the server and is not exposed to browsers. Leave either variable unset to keep the counter hidden. CounterAPI is a third-party service; its availability and free-tier limits apply.
+
 ### Supabase storage on Render
 
 The app stores booking records and creative files in the local filesystem by default (`data/ad-orders`). Render's filesystem is ephemeral, so configure Supabase Storage to retain both across deploys and restarts:
